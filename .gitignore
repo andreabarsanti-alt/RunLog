@@ -1,3 +1,5 @@
+app/.build/
+build/
 site/
 __pycache__/
 .DS_Store

@@ -1,15 +1,19 @@
 # RunLog
 
-Local Strava-like log of runs and swims (Python 3 stdlib only). See README.md.
+macOS app (Swift package in `app/`, AppKit + WKWebView) with the UI in `visualizer/` (plain JS, no
+build step). Same architecture as BackupManager. See README.md and docs/DESIGN.md.
 
 - Code: this repo, `main`; code changes go on a feature branch.
-- Data: AppData repo, branch `runlog`, checkout `~/RunLogData` (follow the
-  app-development-guidelines skill). Test against throwaway copies: point
-  `RUNLOG_DATA` at a clone of a bare repo in the scratchpad, never the real folder.
-- Importers (`runlog/runtastic.py`, Apple Health planned) produce normalised
-  activities; `runlog/store.py` writes them; `runlog/analysis.py` is source-independent;
-  `runlog/site.py` + `template.html` render the page.
-- Runtastic device moving time is unreliable (runs backwards/freezes): `clean_stream`
-  rebuilds time from wall clock. Don't switch best efforts back to device time.
-- Rules: indoor/manual runs and sea swims count only toward total km; pool swims use
-  25 m lengths.
+- Data: AppData repo, branch `runlog`, checkout `~/RunLogData` (follow the app-development-guidelines
+  skill). Test on a copy: `git clone ~/RunLogData <scratchpad>/data` and pass `--data`; never the real folder.
+- Build: `scripts/build-app.sh`. Check views with `RL_SNAPSHOT=<png> … --route '#/…'`. Snapshots do not show
+  Leaflet tiles or canvases (GPU layers); `L_DISABLE_3D` is set while snapshotting so tiles appear; the heat
+  canvas still does not — check it with `RL_EVAL` (count painted pixels). Playwright on an `--export` folder,
+  or with the bridge mocked to call `--api`, tests the page in Chromium.
+- Analysis (`Analysis.swift`) is source-independent; importers produce `Activity` samples. Bump
+  `Analysis.version` when results change (invalidates `cache/`).
+- Runtastic device moving time is unreliable (runs backwards/freezes): `clean` rebuilds time from the wall
+  clock and drops steps > 6.5 m/s. Do not switch best efforts back to device time.
+- Personal bests (not "best efforts" in the UI): fastest stretch of each distance inside a session; exclusions
+  are user data in `personal-bests.json`.
+- Rules: indoor/manual runs and sea swims count only toward total distance; pool swims use 25 m lengths.
