@@ -81,3 +81,12 @@ RL_SNAPSHOT=/tmp/x.png $B --data <folder> --route '#/records'   # picture of a v
 ```
 
 Test on a copy (`git clone ~/RunLogData <scratch>`), never on the real folder.
+
+## Releases and updates
+
+`scripts/release.sh 1.1.0 "notes"` sets the version, builds, tags `v1.1.0` (the tag message is the release
+note), pushes and publishes a GitHub release with `RunLog.zip`. At launch (and from **RunLog → Check for
+Updates…**) the app lists this repository's release tags with `git ls-remote`, signed in through the Mac's
+keychain like Sync (the repository is private). When a newer version exists the page shows a banner with
+**Download**, which opens the release page in your browser (signed in to GitHub there). Replace the app in
+Applications with the downloaded one.

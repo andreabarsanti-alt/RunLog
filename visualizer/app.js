@@ -11,6 +11,7 @@ async function api(method, path, body) {
 // ---------- state ----------
 let STATE = null, ACTS = [], BYID = {}, RECORDS = { excluded: [] }, TRACKS = null;
 let ERR = "", BUSY = "", MSG = "";
+let UPDATE = null;               // checked once per launch: { current, latest, newer, url, notes }
 let SPORT = localStorage.getItem("sport") || "run";
 let PERIOD = "all";
 let ACT_FILTER = "all", ACT_SORT = { key: "start", dir: -1 };
@@ -98,6 +99,7 @@ async function act(label, fn, after) {
   await load();
 }
 window.actions = {
+  openUpdate: () => api("POST", "/api/open", { url: UPDATE.url }),
   sync: () => act("Syncing", () => api("POST", "/api/sync"), r => MSG = r.report),
   importRuntastic: () => act("Importing", () => api("POST", "/api/import/runtastic"), r => {
     if (r.cancelled) return;
@@ -170,6 +172,8 @@ function header(page) {
   return `<div class="top"><h1>RunLog</h1>
       <div class="seg">${["run", "swim"].map(s => `<button data-sport="${s}" aria-pressed="${SPORT === s}">${s === "run" ? "Runs" : "Swims"}</button>`).join("")}</div>
       <div class="right"><span>${esc(status)}</span>${RO() ? "" : `<button data-act="sync" ${BUSY ? "disabled" : ""}>Sync</button>`}</div></div>
+    ${UPDATE?.newer ? `<div class="card" style="margin:8px 0"><b>RunLog ${esc(UPDATE.latest)} is available</b> <span class="mu">(you have ${esc(UPDATE.current)})</span>${UPDATE.notes ? `<div class="mu" style="white-space:pre-wrap">${esc(UPDATE.notes)}</div>` : ""}
+      ${UPDATE.url ? `<button data-act="openUpdate">Download</button>` : ""}</div>` : ""}
     <nav class="tabs">${tab("", "Overview")}${tab("activities", "Activities")}${tab("records", "Personal bests")}${tab("intervals", "Intervals")}${tab("heatmap", "Heatmap")}${tab("years", "Years")}${tab("data", "Data")}</nav>`;
 }
 
@@ -833,3 +837,4 @@ function progressionChart(el, k) {
 addEventListener("resize", () => { clearTimeout(window._rz); window._rz = setTimeout(() => { if (!["heatmap", "activity"].includes(route()[0])) render(); }, 200); });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
 load();
+if (!RO()) api("GET", "/api/update").then(u => { UPDATE = u; render(); }).catch(() => {});

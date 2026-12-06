@@ -118,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         guard FileManager.default.fileExists(atPath: dataRoot.path) else { return false }
         let a = API(root: dataRoot, webDir: webDir)
         a.onChange = { [weak self] in DispatchQueue.main.async { self?.notifyPage() } }
+        a.openURL = { NSWorkspace.shared.open($0) }
         a.chooseFolder = { message, prompt, create, files in
             var picked: URL?
             let pick = {
@@ -244,6 +245,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         let a = NSAlert(); a.messageText = title; a.informativeText = text; a.runModal()
     }
 
+    @objc func checkForUpdates(_ sender: Any?) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let u = Update.check()
+            DispatchQueue.main.async {
+                let a = NSAlert()
+                if u.newer, let latest = u.latest {
+                    a.messageText = "RunLog \(latest) is available"
+                    a.informativeText = "You have \(u.current).\n\n\(u.notes ?? "")"
+                    a.addButton(withTitle: "Open Release Page"); a.addButton(withTitle: "Later")
+                    if a.runModal() == .alertFirstButtonReturn, let s = u.url, let url = URL(string: s) { NSWorkspace.shared.open(url) }
+                } else {
+                    a.messageText = u.error != nil ? "Could not check for updates" : "RunLog is up to date"
+                    a.informativeText = u.error ?? "Version \(u.current)\(u.latest.map { " (latest release: \($0))" } ?? "")."
+                    a.runModal()
+                }
+            }
+        }
+    }
+
     // MARK: menu
 
     func buildMenu() {
@@ -265,6 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         }
         sub("RunLog", [
             item("About RunLog", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            item("Check for Updates…", #selector(checkForUpdates(_:))),
             .separator(),
             item("Change Data Folder…", #selector(chooseDataFolderMenu(_:))),
             item("Show Data Folder in Finder", #selector(revealDataFolder(_:))),

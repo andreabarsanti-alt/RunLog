@@ -409,6 +409,8 @@ final class API: @unchecked Sendable {
 
     // MARK: requests
 
+    var openURL: ((URL) -> Void)?
+
     func handle(method: String, path: String, body: [String: Any]) throws -> String {
         let p = path.split(separator: "/").map { $0.removingPercentEncoding ?? String($0) }
         guard p.first == "api" else { throw AppError("Unknown request \(path)") }
@@ -422,6 +424,12 @@ final class API: @unchecked Sendable {
         case ("GET", "tracks", 1): return try j(tracks())
         case ("GET", "activity", 2): return try j(try detail(r[1]))
         case ("GET", "records", 1): return try j(Records.load(root))
+        case ("GET", "update", 1): return try j(Update.check())
+        case ("POST", "open", 1):
+            // only the app's own GitHub pages
+            guard let s = body["url"] as? String, s.hasPrefix(Update.repo + "/"), let u = URL(string: s) else { throw AppError("Not an app page") }
+            DispatchQueue.main.async { self.openURL?(u) }
+            return ok
         case ("POST", "records", 2) where r[1] == "exclude":
             try exclude(activity: body["activity"] as? String ?? "", distance: body["distance"] as? String ?? "all",
                         note: body["note"] as? String)

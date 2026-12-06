@@ -21,3 +21,4 @@ build step). Same architecture as BackupManager. See README.md and docs/DESIGN.m
   markers, lengths); the main XML is streamed line by line from `unzip -p` (its name is localised).
   Strava fills gaps through overlays (`strava/<key>.json`, `Store.applyOverlay`); a session's analysis cache
   stamp includes its overlay. Samples may lack GPS (lat/lon NaN in memory, null in files).
+- Releases: `scripts/release.sh <version> "notes"` (tag + GitHub release); the app's update check is `Update.swift` (git ls-remote on the private repo, no GitHub API).
