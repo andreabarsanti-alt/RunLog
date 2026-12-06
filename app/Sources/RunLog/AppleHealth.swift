@@ -360,8 +360,11 @@ enum AppleHealth {
     }
 
     private static var formatters: [String: DateFormatter] = [:]
+    private static let formattersLock = NSLock()
+    /// Local "yyyy-MM-ddTHH:mm:ss" in a time zone (default: this Mac's). Safe from several threads.
     static func localTime(_ t: Double, _ tz: String?) -> String {
         let zone = tz.flatMap(TimeZone.init(identifier:)) ?? TimeZone.current
+        formattersLock.lock(); defer { formattersLock.unlock() }
         let f = formatters[zone.identifier] ?? {
             let f = DateFormatter()
             f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = zone; f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"

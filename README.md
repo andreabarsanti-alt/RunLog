@@ -37,6 +37,7 @@ Code is here (`main`). Data is the `runlog` branch of the private
 | Path (data folder) | What it is |
 |---|---|
 | `activities/<year>/<date>_<time>_<source>_<id>.json` | One session: header (with Watch events: pauses, markers, segments), one GPS sample per line `[s since t0, moving s, m, lat, lon, ele]`, pool lengths `[start s, s, stroke, SWOLF]`, heart-rate samples |
+| `strava/<session key>.json` | What the Strava archive adds to a session: name, shoes, and samples or heart rate when better than Health's |
 | `personal-bests.json` | Your exclusions (session, distance or `all`, date, reason) |
 | `cache/` | Analysis results per file, rebuilt when a file changes (not in git) |
 
@@ -61,7 +62,7 @@ Apple silicon (arm64), macOS 13+, no dependencies. Leaflet 1.9.4 (BSD-2) is vend
 
 | Path | What it is |
 |---|---|
-| `app/Sources/RunLog/` | Swift: `main.swift` (window, bridge, menus, command line), `API.swift` (requests, analysis cache, export), `Analysis.swift`, `Store.swift`, `AppleHealth.swift`, `Runtastic.swift`, `Git.swift` |
+| `app/Sources/RunLog/` | Swift: `main.swift` (window, bridge, menus, command line), `API.swift` (requests, analysis cache, export, Strava matching), `Analysis.swift`, `Store.swift` (files, overlays), `AppleHealth.swift`, `Strava.swift` (CSV, FIT, GPX), `Runtastic.swift`, `Git.swift` |
 | `visualizer/` | The page: `index.html`, `app.js`, `data.js` (empty; filled in an export), `vendor/leaflet` |
 | `scripts/build-app.sh` | Builds `build/RunLog.app` and a zip |
 | `scripts/make-icon.swift` | Draws `app/AppIcon.icns` |
@@ -71,6 +72,7 @@ Apple silicon (arm64), macOS 13+, no dependencies. Leaflet 1.9.4 (BSD-2) is vend
 ```sh
 B=build/RunLog.app/Contents/MacOS/RunLog
 $B --data <folder> --import-health <export.zip>         # import and commit
+$B --data <folder> --import-strava <archive folder|zip> # names, shoes, better tracks; commit
 $B --data <folder> --import-runtastic <export folder>   # import and commit
 $B --data <folder> --api /api/activities                # what the page receives
 $B --data <folder> --api /api/records/exclude --post '{"activity":"…","distance":"5K"}'

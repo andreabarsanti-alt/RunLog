@@ -8,7 +8,7 @@ Status: decided 6 December 2026. How sessions get into RunLog, from which app, a
 |---|---|---|
 | **Source of truth** | **Apple Health export** (iPhone) | It is the only place that keeps what the Apple Watch Workout app records: GPS at 1 s, pauses, the **km splits as the Watch made them**, the **segments you mark** (double tap), **every pool length** with stroke and SWOLF, heart rate. |
 | History before the Watch | Runtastic export (2018–2019) | Already imported; its runs have GPS. |
-| Not used as a source | Strava | Workouts reach Strava from Health without markers, lengths or strokes. Useful only to fill GPS gaps (see §5). |
+| **Fills gaps** | **Strava archive** | Names and shoes; timed routes where Health has none; finer distance and heart rate (see §6). Never replaces the Watch's events. |
 
 **New sessions:** export from Health again whenever you want them in RunLog (e.g. once a week or month)
 and import the zip. The import is a merge: what is already there is skipped, so the same export can be
@@ -90,9 +90,26 @@ rebuilt** from Health (FIT manufacturer 265 = Strava), not the Watch's originals
 | Run with GPS lost (24 Nov 2024 marathon) | distance only every ~3 min (91 samples) + km splits | **distance every 2–3 s** for the whole run (read live from HealthKit) |
 | Names, shoes, descriptions | no | yes ("Firenze marathon", ASICS Nimbus 26) |
 
-Verdict: Strava cannot replace Health (pool swims lose all detail). It could *add* to it: titles and shoes, and
-a fine distance stream for runs where the GPS failed (exact bests at every distance instead of km splits).
-`activities.csv` dates are in UTC.
+Verdict: Strava cannot replace Health (pool swims lose all detail). It *adds* to it — implemented:
+
+**File › Import Strava Archive…** (folder or zip; `--import-strava`). Each Strava run or swim is matched to a
+session: start within 3 min; else time ranges overlapping by half (a race recorded apart from the warm-up);
+else, for an entry typed in on Strava, the only session of that sport that day. Then Strava's part goes into
+`strava/<session key>.json` (an overlay; re-importing either source never loses the other's part):
+
+- name and shoes, always;
+- samples, when the session's timed samples cover < 90 % of the run and Strava's ≥ 90 % (outdoor runs,
+  open-water swims): the 68 routes without times, runs with GPS lost (Florence marathon: 4:31:01 from the
+  Watch's 2–3 s distance instead of 4:31:51 from km splits);
+- heart rate, when the session has under half as many samples.
+
+The session keeps its own Watch events (pauses, markers, splits, lengths), shifted to Strava's time origin.
+Strava-only activities become sessions (src `strava`): 22 runs Dec 2021 – Feb 2022 and one in June 2023.
+Dec 2026 result: 797 matched, 76 better tracks, 632 denser heart rate, 23 Strava-only; overlays 22 MB.
+
+Strava's FIT interleaves GPS records (no distance) with sensor records (distance, no GPS): GPS records get their
+distance interpolated in time, or the two series zigzag and inflate the distance. `activities.csv` dates are in
+UTC, its column order is fixed and its header in the account's language.
 
 ## 7. Options considered for new sessions
 

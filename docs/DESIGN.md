@@ -29,12 +29,13 @@ RunLog.app
         ▼
   API.swift ──► Store.swift ──► activities/*.json, personal-bests.json (text, git)
      │     ├──► Analysis.swift (clean stream, personal bests, intervals, splits, tracks) → cache/index.json
-     │     ├──► AppleHealth.swift, Runtastic.swift (importers; see DATA-SOURCES.md)
+     │     ├──► AppleHealth.swift, Strava.swift, Runtastic.swift (importers; see DATA-SOURCES.md)
+     │     │      Strava's additions: overlays in strava/<session key>.json, applied when a session is loaded
      │     └──► Git.swift (commit after each change; Sync = commit, pull --rebase, push; DataLock)
 ```
 
 Requests: `GET /api/state | activities | tracks | activity/<id> | records`;
-`POST /api/records/exclude | records/restore | sync | import/health | import/runtastic | export`.
+`POST /api/records/exclude | records/restore | sync | import/health | import/strava | import/runtastic | export`.
 
 ## 4. Analysis
 
@@ -55,5 +56,4 @@ Requests: `GET /api/state | activities | tracks | activity/<id> | records`;
 
 ## 5. Next
 
-- Strava-archive importer to add routes to the 2019–2022 runs that Health has without GPS (DATA-SOURCES.md §5).
 - Optional: release script and update check like Backup Manager.

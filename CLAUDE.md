@@ -19,3 +19,5 @@ build step). Same architecture as BackupManager. See README.md and docs/DESIGN.m
 - Rules: indoor/manual runs and sea swims count only toward total distance; pool swims use 25 m lengths.
 - Sources and the export strategy: docs/DATA-SOURCES.md. Apple Health is the source of truth (Watch splits,
   markers, lengths); the main XML is streamed line by line from `unzip -p` (its name is localised).
+  Strava fills gaps through overlays (`strava/<key>.json`, `Store.applyOverlay`); a session's analysis cache
+  stamp includes its overlay. Samples may lack GPS (lat/lon NaN in memory, null in files).

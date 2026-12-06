@@ -19,8 +19,13 @@ struct Activity {
     var pool: Double?
     // the route has no usable times (Strava wrote some runs to Health that way): map only, no paces or bests
     var untimed = false
+    // from Strava: the activity's name and shoes; for an overlay, the session it belongs to ("health_<id>")
+    var name: String?, gear: String?, forKey: String?
+    var trackFrom: String?             // set when the samples came from another source ("strava")
 
     var hasTrack: Bool { wall.count > 1 }
+    /// Samples with a GPS position (lat/lon are NaN where a sample has distance only).
+    var hasGPS: Bool { lat.contains { !$0.isNaN } }
 }
 
 /// Activities on disk: one JSON file per activity under <data>/activities/<year>/, one sample per line so
@@ -79,6 +84,9 @@ struct Store {
         if let h = a.hr { head.append(("hr", "[" + h.map(String.init).joined(separator: ",") + "]")) }
         if let p = a.pool { head.append(("pool", num(p, 2))) }
         if a.untimed { head.append(("untimed", "true")) }
+        if let n = a.name { head.append(("name", s(n))) }
+        if let g = a.gear { head.append(("gear", s(g))) }
+        if let k = a.forKey { head.append(("for", s(k))) }
         func rows(_ r: [[Double]], _ places: Int) -> String { "[" + r.map { "[" + $0.map { num($0, places) }.joined(separator: ",") + "]" }.joined(separator: ",") + "]" }
         if !a.pauses.isEmpty { head.append(("pauses", rows(a.pauses, 1))) }
         if !a.markers.isEmpty { head.append(("markers", "[" + a.markers.map { num($0, 1) }.joined(separator: ",") + "]")) }
@@ -124,6 +132,7 @@ struct Store {
         a.hr = (o["hr"] as? [NSNumber])?.map(\.intValue)
         a.pool = dbl(o["pool"])
         a.untimed = o["untimed"] as? Bool ?? false
+        a.name = o["name"] as? String; a.gear = o["gear"] as? String; a.forKey = o["for"] as? String
         func rows(_ k: String) -> [[Double]] { ((o[k] as? [[Any]]) ?? []).map { $0.map { dbl($0) ?? 0 } } }
         a.pauses = rows("pauses"); a.segments = rows("segments"); a.laps = rows("laps")
         a.markers = ((o["markers"] as? [NSNumber]) ?? []).map(\.doubleValue)
@@ -131,13 +140,62 @@ struct Store {
         if let rows = o["samples"] as? [[Any]] {
             for r in rows where r.count >= 5 {
                 a.wall.append(dbl(r[0]) ?? 0); a.moving.append(dbl(r[1])); a.d.append(dbl(r[2]) ?? 0)
-                a.lat.append(dbl(r[3]) ?? 0); a.lon.append(dbl(r[4]) ?? 0); a.ele.append(r.count > 5 ? dbl(r[5]) : nil)
+                a.lat.append(dbl(r[3]) ?? .nan); a.lon.append(dbl(r[4]) ?? .nan); a.ele.append(r.count > 5 ? dbl(r[5]) : nil)
             }
         }
         if let rows = o["hr_samples"] as? [[NSNumber]] {
             for r in rows where r.count >= 2 { a.hrT.append(r[0].doubleValue); a.hrV.append(r[1].doubleValue) }
         }
         return a
+    }
+
+    // MARK: overlays
+
+    /// What another source adds to a session (Strava: name, shoes, and samples when better), kept apart in
+    /// <data>/strava/<session key>.json so re-importing either source never loses the other's part.
+    var overlaysDir: URL { root.appendingPathComponent("strava") }
+    func overlayURL(_ key: String) -> URL { overlaysDir.appendingPathComponent(key + ".json") }
+
+    /// The session with its overlay applied. Watch events (pauses, markers, splits, lengths) stay the session's;
+    /// they are shifted to the overlay's time origin when its samples replace the session's.
+    static func applyOverlay(_ o: Activity, to a: inout Activity) {
+        a.name = o.name ?? a.name; a.gear = o.gear ?? a.gear
+        let useSamples = o.hasTrack, useHR = o.hrT.count > 2 * a.hrT.count
+        guard useSamples || useHR else { return }
+        let shift = a.t0 - o.t0
+        if useSamples {
+            let ownPauses = !a.pauses.isEmpty
+            if shift != 0 {
+                a.pauses = a.pauses.map { $0.map { $0 + shift } }
+                a.markers = a.markers.map { $0 + shift }
+                a.segments = a.segments.map { [$0[0] + shift, $0[1]] }
+                a.laps = a.laps.map { l in var l = l; l[0] += shift; return l }
+                a.hrT = a.hrT.map { $0 + shift }
+            }
+            a.t0 = o.t0
+            a.wall = o.wall; a.d = o.d; a.lat = o.lat; a.lon = o.lon; a.ele = o.ele
+            if ownPauses {      // the Watch's pauses decide moving time
+                a.moving = a.wall.map { w in max(0, w - a.pauses.reduce(0.0) { $0 + max(0, min(w, $1[1]) - $1[0]) }) }
+            } else { a.moving = o.moving; a.pauses = o.pauses }
+            a.untimed = false
+            a.trackFrom = "strava"
+        }
+        if useHR {
+            let k = o.t0 - a.t0
+            a.hrT = o.hrT.map { $0 + k }; a.hrV = o.hrV
+            if a.hr == nil { a.hr = o.hr }
+        }
+    }
+
+    func writeOverlays(_ list: [Activity]) throws -> (written: Int, same: Int) {
+        var w = 0, same = 0
+        for o in list {
+            guard let k = o.forKey else { continue }
+            let url = overlayURL(k), text = Self.dumps(o)
+            if (try? String(contentsOf: url, encoding: .utf8)) == text { same += 1; continue }
+            try writeAtomically(text, to: url); w += 1
+        }
+        return (w, same)
     }
 
     // MARK: import

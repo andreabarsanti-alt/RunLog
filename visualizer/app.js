@@ -112,6 +112,12 @@ window.actions = {
       + (r.duplicates ? `, ${r.duplicates} duplicate${r.duplicates > 1 ? "s" : ""} skipped (the same session from another app)` : "") + "."
       + (Object.keys(r.skipped || {}).length ? ` Other workouts left out: ${Object.entries(r.skipped).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(", ")}.` : "");
   }),
+  importStrava: () => act("Importing Strava", () => api("POST", "/api/import/strava"), r => {
+    if (r.cancelled) return;
+    MSG = `Strava: ${r.matched} activities matched sessions here (names and shoes added; ${r.track} better tracks, ${r.heart_rate} with heart rate added)`
+      + `, ${r.merge.new} new Strava-only session${r.merge.new === 1 ? "" : "s"}.`
+      + (Object.keys(r.skipped || {}).length ? ` Other sports left out: ${Object.entries(r.skipped).map(([k, v]) => `${k} ${v}`).join(", ")}.` : "");
+  }),
   exportPage: () => act("Exporting", () => api("POST", "/api/export"), r => { if (!r.cancelled) MSG = `Exported to ${r.path}`; }),
   exclude: async (id, key) => {
     const a = BYID[id];
@@ -251,7 +257,7 @@ function actTable(list, sortable) {
       <td>${day(a.start)} <span class="mu">${clock(a.start)}</span></td><td>${typeOf(a)}</td>
       <td class="r">${distText(a.dist, a.sport)}</td><td class="r">${dur(a.dur)}</td><td class="r">${pace(a.dur, a.dist, a.sport)}</td>
       <td class="r">${a.elev != null ? n0.format(a.elev) + " m" : "–"}</td><td class="r">${a.hr ? a.hr[0] : "–"}</td>
-      <td>${a.iv ? esc(a.iv.label) : ""}</td><td>${rankBadges(a)}</td></tr>`).join("")}
+      <td>${[a.name && !/^(Morning|Lunch|Afternoon|Evening|Night) (Run|Swim)$|^(Corsa|Nuotata) (mattutina|pomeridiana|serale|notturna|all'ora di pranzo)$/i.test(a.name) ? esc(a.name) : "", a.iv ? `<span class="mu">${esc(a.iv.label)}</span>` : ""].filter(Boolean).join(" · ")}</td><td>${rankBadges(a)}</td></tr>`).join("")}
     </tbody></table></div>`;
 }
 
@@ -276,8 +282,8 @@ function session(id, mode, arg) {
   if (mode === "reps" && a.iv) { hl = a.iv.reps.map(r => [r[0], r[1]]); hlText = a.iv.label; }
 
   const head = `<div class="hd" style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px">
-      <h2 style="font-size:20px">${a.sport === "swim" ? "Swim" : "Run"} · ${dayLong(a.start)}, ${clock(a.start)}</h2>
-      <span class="tag">${typeOf(a)}</span>${a.segs ? `<span class="tag">${a.segs} segments</span>` : ""}${a.iv ? `<span class="tag">${esc(a.iv.label)}</span>` : ""}${rankBadges(a)}</div>`;
+      <h2 style="font-size:20px">${a.name ? `${esc(a.name)} · ` : ""}${a.sport === "swim" ? "Swim" : "Run"} · ${dayLong(a.start)}, ${clock(a.start)}</h2>
+      <span class="tag">${typeOf(a)}</span>${a.gear ? `<span class="tag">${esc(a.gear)}</span>` : ""}${a.src === "strava" ? `<span class="tag">Strava only</span>` : ""}${a.segs ? `<span class="tag">${a.segs} segments</span>` : ""}${a.iv ? `<span class="tag">${esc(a.iv.label)}</span>` : ""}${rankBadges(a)}</div>`;
   const movingNote = d && d.moving_time && Math.abs(d.moving_time - a.dur) > 60 ? `moving ${dur(d.moving_time)} by GPS` : "";
   const tiles = `<div class="tiles">${tile("Distance", distText(a.dist, a.sport))}${tile("Time", dur(a.dur), movingNote)}
       ${tile("Pace", `${pace(a.dur, a.dist, a.sport)} <span class="sub">${paceUnit(a.sport)}</span>`)}
@@ -306,7 +312,7 @@ function session(id, mode, arg) {
   if (detailReady) AFTER.push(() => sessionMap(d, hl), () => sessionCharts(d, a, hl));
   return nav + head + tiles + err
     + `<div class="g21">
-      <div class="card mapcard"><div class="hd"><h3>Route</h3><span class="sub">${hl.length ? `<b style="color:var(--hl)">■</b> ${esc(hlText)} · <a href="#/activity/${encodeURIComponent(id)}">clear</a>` : a.glitches ? `${a.glitches} GPS glitch${a.glitches > 1 ? "es" : ""} ignored` : ""}</span></div>
+      <div class="card mapcard"><div class="hd"><h3>Route</h3><span class="sub">${a.track_from === "strava" ? "track from Strava · " : ""}${hl.length ? `<b style="color:var(--hl)">■</b> ${esc(hlText)} · <a href="#/activity/${encodeURIComponent(id)}">clear</a>` : a.glitches ? `${a.glitches} GPS glitch${a.glitches > 1 ? "es" : ""} ignored` : ""}</span></div>
         <div class="map" id="smap">${detailReady ? "" : `<p class="busy" style="padding:12px">Loading…</p>`}</div></div>
       <div class="stack">${sessionRecords(a)}${detailReady && d.segments ? segmentsCard(d, a) : ""}${a.iv ? sessionIntervals(a, mode === "reps") : ""}</div></div>
     <div class="card mb"><div class="hd"><h3>Pace</h3><span class="sub">smoothed over 30 s · faster is higher</span></div><div class="chart" id="pacechart"></div></div>
@@ -427,16 +433,18 @@ function sessionMap(d, hl) {
   const map = L.map(el, { zoomControl: true, scrollWheelZoom: true });
   MAPS.push(map);
   L.tileLayer(TILE, { maxZoom: 19, attribution: ATTR }).addTo(map);
-  const ll = d.points.map(p => [p[2], p[3]]);
+  const gps = d.points.filter(p => p[2] != null);
+  if (gps.length < 2) { el.innerHTML = `<p class="empty" style="padding:12px">No GPS for this session.</p>`; return; }
+  const ll = gps.map(p => [p[2], p[3]]);
   L.polyline(ll, { color: "#ffffff", weight: 7, opacity: 0.85 }).addTo(map);
   L.polyline(ll, { color: css("--s1"), weight: 4, opacity: 1 }).addTo(map);
   for (const [s, e] of hl) {
-    const seg = d.points.filter(p => p[0] >= s && p[0] <= e).map(p => [p[2], p[3]]);
+    const seg = gps.filter(p => p[0] >= s && p[0] <= e).map(p => [p[2], p[3]]);
     if (seg.length > 1) L.polyline(seg, { color: css("--hl"), weight: 6, opacity: 1 }).addTo(map);
   }
   // km marks
   let next = 1000;
-  for (const p of d.points) if (p[0] >= next) {
+  for (const p of gps) if (p[0] >= next) {
     L.circleMarker([p[2], p[3]], { radius: 7, color: "#fff", weight: 2, fillColor: "#1d1d1b", fillOpacity: 1 })
       .bindTooltip(`${next / 1000} km`, { direction: "top" }).addTo(map);
     next += 1000;
@@ -444,7 +452,7 @@ function sessionMap(d, hl) {
   L.circleMarker(ll[0], { radius: 6, color: "#fff", weight: 2, fillColor: "#00a888", fillOpacity: 1 }).bindTooltip("Start").addTo(map);
   L.circleMarker(ll[ll.length - 1], { radius: 6, color: "#fff", weight: 2, fillColor: "#b3261e", fillOpacity: 1 }).bindTooltip("Finish").addTo(map);
   HOVER_MARK = L.circleMarker(ll[0], { radius: 7, color: "#1d1d1b", weight: 3, fillColor: "#fff", fillOpacity: 1, opacity: 0 }).addTo(map);
-  const focus = hl.length ? d.points.filter(p => hl.some(([s, e]) => p[0] >= s - 50 && p[0] <= e + 50)).map(p => [p[2], p[3]]) : ll;
+  const focus = hl.length ? gps.filter(p => hl.some(([s, e]) => p[0] >= s - 50 && p[0] <= e + 50)).map(p => [p[2], p[3]]) : ll;
   map.fitBounds(L.latLngBounds(focus.length > 1 ? focus : ll), { padding: [24, 24] });
 }
 function hoverAt(d, distM) {
@@ -453,6 +461,7 @@ function hoverAt(d, distM) {
   let lo = 0, hi = d.points.length - 1;
   while (lo < hi) { const m = (lo + hi) >> 1; if (d.points[m][0] < distM) lo = m + 1; else hi = m; }
   const p = d.points[lo];
+  if (p[2] == null) { HOVER_MARK.setStyle({ opacity: 0, fillOpacity: 0 }); return; }
   HOVER_MARK.setLatLng([p[2], p[3]]).setStyle({ opacity: 1, fillOpacity: 1 });
 }
 
@@ -597,6 +606,9 @@ function dataPage() {
       <dl style="margin:10px 0"><dt>Apple Health</dt><dd>On the iPhone: Health → your picture → Export All Health Data, then AirDrop the zip to this Mac.
         Runs and swims come with the Watch's splits, your marked segments and every pool length.
         <div style="margin-top:6px"><button data-act="importHealth" ${BUSY ? "disabled" : ""}>Import Apple Health Export…</button></div></dd>
+      <dt>Strava</dt><dd>The archive from strava.com → Settings → My Account → Request Your Archive (folder or zip).
+        Adds names and shoes, and fills what Health misses: routes without times, GPS lost mid-run, missing heart rate.
+        <div style="margin-top:6px"><button data-act="importStrava" ${BUSY ? "disabled" : ""}>Import Strava Archive…</button></div></dd>
       <dt>Runtastic</dt><dd>adidas Running export folder (with Sport-sessions). <button data-act="importRuntastic" ${BUSY ? "disabled" : ""}>Import Runtastic Export…</button></dd></dl></div>
     <div class="card"><h2>Data folder</h2><dl>
       <dt>Folder</dt><dd>${esc(STATE.data_root)}</dd>

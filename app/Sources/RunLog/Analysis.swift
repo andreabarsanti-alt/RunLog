@@ -4,7 +4,7 @@ import Foundation
 /// position); everything here works from those.
 enum Analysis {
     /// Bump when results change, so cached results are recomputed.
-    static let version = 7
+    static let version = 8
 
     static let runDistances: [(key: String, m: Double)] = [
         ("400m", 400), ("800m", 800), ("1K", 1000), ("1600m", 1600), ("3K", 3000),
@@ -317,13 +317,14 @@ enum Analysis {
 
     /// Indices of samples at least `step` metres apart (first and last always kept).
     static func thin(_ a: Activity, step: Double) -> [Int] {
-        guard !a.lat.isEmpty else { return [] }
-        var out = [0]
-        for i in 1..<a.lat.count {
+        let gps = a.lat.indices.filter { !a.lat[$0].isNaN && !a.lon[$0].isNaN }
+        guard let first = gps.first, let last = gps.last else { return [] }
+        var out = [first]
+        for i in gps.dropFirst() {
             let k = out.last!
             if haversine(a.lat[k], a.lon[k], a.lat[i], a.lon[i]) >= step { out.append(i) }
         }
-        if out.last != a.lat.count - 1 { out.append(a.lat.count - 1) }
+        if out.last != last { out.append(last) }
         return out
     }
 
@@ -370,8 +371,8 @@ enum Analysis {
                 while h + 1 < a.hrT.count && a.hrT[h + 1] <= a.wall[i] { h += 1 }
                 if abs(a.hrT[h] - a.wall[i]) < 30 { hr = a.hrV[h] }
             }
-            let lat: Double = (a.lat[i] * 1e6).rounded() / 1e6
-            let lon: Double = (a.lon[i] * 1e6).rounded() / 1e6
+            let lat: Double? = a.lat[i].isNaN ? nil : (a.lat[i] * 1e6).rounded() / 1e6
+            let lon: Double? = a.lon[i].isNaN ? nil : (a.lon[i] * 1e6).rounded() / 1e6
             let pace: Double? = v > 0.8 ? (1000 / v).rounded() : nil
             let ele: Double? = a.ele[i].map { ($0 * 10).rounded() / 10 }
             let row: [Double?] = [d.rounded(), s.t[i].rounded(), lat, lon, pace, ele, hr]

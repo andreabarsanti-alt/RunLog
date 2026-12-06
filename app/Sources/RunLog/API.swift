@@ -18,6 +18,9 @@ struct Summary: Codable {
     var swolf: Double?                   // pool swims: average SWOLF
     var segs: Int?                       // runs: segments you marked on the Watch
     var untimed: Bool?                   // route without times: map only
+    var name: String?                    // from Strava
+    var gear: String?                    // from Strava (shoes)
+    var trackFrom: String?               // "strava" when Strava's samples replaced the session's
     var file: String                     // path relative to the data folder
 }
 
@@ -56,6 +59,7 @@ final class API: @unchecked Sendable {
 
     static func summarize(_ a: Activity, file: String) -> IndexCache.Entry {
         var e = summarizeTrack(a, file: file)
+        e.summary.name = a.name; e.summary.gear = a.gear; e.summary.trackFrom = a.trackFrom
         // GPS lost for part of the run (or no route): the longer distances from the Watch's own km splits
         let st = a.hasTrack && !a.untimed ? Analysis.clean(a) : nil
         let w = Analysis.watchSplitEfforts(a, trackDistance: st?.d.last ?? 0)
@@ -101,10 +105,12 @@ final class API: @unchecked Sendable {
         let files = store.files()
         let base = root.standardizedFileURL.path + "/"
         let rel = files.map { $0.standardizedFileURL.path.replacingOccurrences(of: base, with: "") }
-        let stamps = files.map { f -> String in
-            let a = try? FileManager.default.attributesOfItem(atPath: f.path)
-            return "\((a?[.size] as? NSNumber)?.intValue ?? 0)-\(Int((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0))"
+        func stamp(_ f: URL) -> String? {
+            guard let a = try? FileManager.default.attributesOfItem(atPath: f.path) else { return nil }
+            return "\((a[.size] as? NSNumber)?.intValue ?? 0)-\(Int((a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0))"
         }
+        // a session's stamp covers its overlay too
+        let stamps = files.map { f -> String in (stamp(f) ?? "") + (stamp(store.overlayURL(Store.key(f))).map { "+" + $0 } ?? "") }
         var result = [IndexCache.Entry?](repeating: nil, count: files.count)
         var todo: [Int] = []
         for i in files.indices {
@@ -113,7 +119,7 @@ final class API: @unchecked Sendable {
         let lock = NSLock()
         DispatchQueue.concurrentPerform(iterations: todo.count) { k in
             let i = todo[k]
-            guard let a = try? Store.load(files[i]) else { return }
+            guard let a = try? self.loadMerged(files[i]) else { return }
             var e = Self.summarize(a, file: rel[i])
             e.stamp = stamps[i]
             lock.lock(); result[i] = e; lock.unlock()
@@ -126,6 +132,14 @@ final class API: @unchecked Sendable {
         }
         cache = map
         return map.values.sorted { $0.summary.start < $1.summary.start }
+    }
+
+    /// A session with what Strava adds to it (see Store.applyOverlay).
+    func loadMerged(_ url: URL) throws -> Activity {
+        var a = try Store.load(url)
+        let o = store.overlayURL(Store.key(url))
+        if FileManager.default.fileExists(atPath: o.path), let ov = try? Store.load(o) { Store.applyOverlay(ov, to: &a) }
+        return a
     }
 
     func entry(_ id: String) -> IndexCache.Entry? { entries().first { $0.summary.id == id } }
@@ -166,7 +180,7 @@ final class API: @unchecked Sendable {
 
     func detail(_ id: String) throws -> Detail {
         guard let e = entry(id) else { throw AppError("No activity \(id)") }
-        let a = try Store.load(root.appendingPathComponent(e.summary.file))
+        let a = try loadMerged(root.appendingPathComponent(e.summary.file))
         let watch = Analysis.watchSplits(a)
         var d = Detail(summary: e.summary, points: [], splits: watch ?? [], splitsFrom: watch == nil ? "gps" : "watch",
                        laps: a.laps.isEmpty ? nil : a.laps, movingTime: nil, hrSeries: !a.hrT.isEmpty)
@@ -254,6 +268,111 @@ final class API: @unchecked Sendable {
         return ImportResult(source: "runtastic", folder: folder.path, merge: m, skipped: skipped, committed: made)
     }
 
+    struct StravaResult: Encodable {
+        var source = "strava"; var folder: String
+        var matched = 0                 // Strava activities that are sessions already here
+        var track = 0                   // …whose samples Strava improves (no route, route without times, GPS lost)
+        var heartRate = 0               // …given heart rate they lacked or had sparsely
+        var named = 0                   // …given a name or shoes
+        var overlays: Int; var unchanged: Int
+        var merge: Store.MergeResult    // Strava-only activities, added as sessions
+        var skipped: [String: Int]
+        var committed: Bool
+    }
+
+    /// Start of a session as epoch seconds (Health ids are the UTC start; other sources: local start).
+    static func epochStart(_ s: Summary) -> Double? {
+        if s.src == "health", let d = AppleHealth.idFormat.date(from: s.id) { return d.timeIntervalSince1970 }
+        guard let local = localSeconds(s.start) else { return nil }
+        return local - Double(TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: local)))
+    }
+
+    /// Timed samples cover this share of the session's distance.
+    static func coverage(_ a: Activity, of dist: Double) -> Double {
+        guard a.hasTrack, !a.untimed, dist > 0 else { return 0 }
+        return (Analysis.clean(a).d.last ?? 0) / dist
+    }
+
+    /// Strava archive: for each session already here (matched by start within 3 min, same sport), keep what
+    /// Strava adds in an overlay: name and shoes always; samples when the session's own cover < 90 % of the run
+    /// and Strava's ≥ 90 % (outdoor runs, open-water swims); heart rate when the session has under half as many
+    /// samples. Strava-only
+    /// activities become sessions.
+    func importStrava(_ url: URL, progress: ((String) -> Void)? = nil) throws -> StravaResult {
+        let (dir, cleanup) = try Strava.folder(url)
+        defer { cleanup() }
+        let r = try Strava.load(dir, progress: progress)
+        let l = DataLock.of(root); l.lock(); defer { l.unlock() }
+        var targets: [(start: Double, e: IndexCache.Entry)] = []
+        for e in entries() where e.summary.src != "strava" {
+            if let t = Self.epochStart(e.summary) { targets.append((t, e)) }
+        }
+        var used = Set<String>()
+        var overlays: [Activity] = [], standalone: [Activity] = []
+        var res = StravaResult(folder: url.path, overlays: 0, unchanged: 0, merge: Store.MergeResult(), skipped: r.skipped, committed: false)
+        // Matching, in three passes: starts within 3 min; then time ranges overlapping by half the shorter
+        // (a race recorded apart from the warm-up); then, for an entry typed in on Strava (no file), the only
+        // session of that sport on that day.
+        func span(_ s: Summary, _ start: Double) -> (Double, Double) { (start, start + s.dur) }
+        var matchOf: [Int: (start: Double, e: IndexCache.Entry)] = [:]
+        for pass in 0..<3 {
+            for (k, it) in r.items.enumerated() where matchOf[k] == nil {
+                let pool = targets.filter { $0.e.summary.sport == it.act.sport && !used.contains($0.e.summary.file) }
+                var pick: (start: Double, e: IndexCache.Entry)?
+                switch pass {
+                case 0:
+                    pick = pool.filter { abs($0.start - it.startEpoch) < 180 }.min { abs($0.start - it.startEpoch) < abs($1.start - it.startEpoch) }
+                case 1:
+                    let a0 = it.startEpoch, a1 = it.startEpoch + max(it.act.dur, it.act.wall.last ?? 0)
+                    pick = pool.first { t in
+                        let (b0, b1) = span(t.e.summary, t.start)
+                        let ov = min(a1, b1) - max(a0, b0)
+                        return ov > 0 && ov >= 0.5 * min(a1 - a0, b1 - b0)
+                    }
+                default:
+                    guard !it.hasFile else { continue }
+                    let day = String(it.act.start.prefix(10))
+                    let same = pool.filter { $0.e.summary.start.hasPrefix(day) }
+                    if same.count == 1 { pick = same[0] }
+                }
+                if let p = pick { matchOf[k] = p; used.insert(p.e.summary.file) }
+            }
+        }
+        for (k, it) in r.items.enumerated() {
+            guard let best = matchOf[k] else {
+                if it.hasFile || it.act.dist > 0 { standalone.append(it.act) }
+                continue
+            }
+            res.matched += 1
+            let file = root.appendingPathComponent(best.e.summary.file)
+            guard let a = try? Store.load(file) else { continue }
+            var o = Activity()
+            o.id = it.act.id; o.src = "strava"; o.sport = it.act.sport; o.env = a.env; o.start = it.act.start
+            o.dist = it.act.dist; o.dur = it.act.dur
+            o.name = it.act.name; o.gear = it.act.gear; o.forKey = Store.key(file)
+            let ref = max(a.dist, it.act.dist)
+            let canTrack = a.env == "outdoor" && !a.manual || a.env == "open_water"
+            if canTrack && Self.coverage(a, of: ref) < 0.9 && Self.coverage(it.act, of: ref) >= 0.9 {
+                o.t0 = it.act.t0
+                o.wall = it.act.wall; o.moving = it.act.moving; o.d = it.act.d; o.lat = it.act.lat; o.lon = it.act.lon; o.ele = it.act.ele
+                o.pauses = it.act.pauses
+                res.track += 1
+            }
+            if it.act.hrT.count > 2 * a.hrT.count {      // none, or much sparser than Strava's
+                o.t0 = it.act.t0; o.hrT = it.act.hrT; o.hrV = it.act.hrV; o.hr = it.act.hr
+                res.heartRate += 1
+            }
+            if o.name != nil || o.gear != nil { res.named += 1 }
+            overlays.append(o)
+        }
+        let w = try store.writeOverlays(overlays)
+        res.overlays = w.written; res.unchanged = w.same
+        res.merge = try store.merge(standalone)
+        res.committed = git.commit("Import Strava archive \(url.lastPathComponent): \(res.matched) matched (\(res.track) better tracks, \(res.heartRate) heart rate), \(res.merge.new) Strava-only")
+        invalidate()
+        return res
+    }
+
     // MARK: static export
 
     /// A copy of the page with every answer it needs frozen into data.js: opens from disk (or a phone)
@@ -315,6 +434,13 @@ final class API: @unchecked Sendable {
             if folder == nil { folder = chooseFolder?("Choose the Runtastic export folder (it contains Sport-sessions)", "Import", false, false) }
             guard let f = folder else { return try j(["cancelled": true]) }
             let res = try importRuntastic(f)
+            onChange?()
+            return try j(res)
+        case ("POST", "import", 2) where r[1] == "strava":
+            var file = (body["path"] as? String).map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            if file == nil { file = chooseFolder?("Choose the Strava archive: the export_… folder (with activities.csv) or its zip", "Import", false, true) }
+            guard let f = file else { return try j(["cancelled": true]) }
+            let res = try importStrava(f)
             onChange?()
             return try j(res)
         case ("POST", "import", 2) where r[1] == "health":

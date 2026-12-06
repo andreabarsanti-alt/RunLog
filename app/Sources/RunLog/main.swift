@@ -234,6 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         window?.makeKeyAndOrderFront(nil)
     }
 
+    @objc func importStrava(_ sender: Any?) { webView?.evaluateJavaScript("window.actions && window.actions.importStrava()") }
     @objc func importHealth(_ sender: Any?) { webView?.evaluateJavaScript("window.actions && window.actions.importHealth()") }
     @objc func importRuntastic(_ sender: Any?) { webView?.evaluateJavaScript("window.actions && window.actions.importRuntastic()") }
     @objc func exportPage(_ sender: Any?) { webView?.evaluateJavaScript("window.actions && window.actions.exportPage()") }
@@ -273,6 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         ])
         sub("File", [
             item("Import Apple Health Export…", #selector(importHealth(_:)), "i"),
+            item("Import Strava Archive…", #selector(importStrava(_:)), ""),
             item("Import Runtastic Export…", #selector(importRuntastic(_:)), ""),
             item("Export Page for Phone…", #selector(exportPage(_:)), "e"),
             .separator(),
@@ -305,6 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
 /// Headless use (data folder from the app's settings, or `--data <folder>`):
 ///   --import-runtastic <folder>   import an export and commit
 ///   --import-health <zip|folder>  import an Apple Health export and commit
+///   --import-strava <folder|zip>  import a Strava archive (fills what Health misses) and commit
 ///   --api /api/...                what the page receives (add --post '<json>' to send a POST)
 ///   --export <folder>             write the static page (as File > Export Page for Phone)
 func runCLI() -> Never {
@@ -320,6 +323,15 @@ func runCLI() -> Never {
             let r = try api.importRuntastic(URL(fileURLWithPath: (f as NSString).expandingTildeInPath))
             print("\(r.merge.new) new, \(r.merge.updated) updated, \(r.merge.same) already there"
                   + (r.skipped.isEmpty ? "" : "; skipped sport types \(r.skipped)") + (r.committed ? " — committed" : ""))
+            exit(0)
+        }
+        if let f = opt("--import-strava") {
+            let t = Date()
+            let r = try api.importStrava(URL(fileURLWithPath: (f as NSString).expandingTildeInPath)) {
+                FileHandle.standardError.write(Data("  \($0)\n".utf8))
+            }
+            print(try JSON.string(r, pretty: true))
+            print("in \(Int(Date().timeIntervalSince(t))) s")
             exit(0)
         }
         if let f = opt("--import-health") {
@@ -342,7 +354,7 @@ func runCLI() -> Never {
     print("Unknown option"); exit(2)
 }
 
-if ["--import-runtastic", "--import-health", "--api", "--export"].contains(where: CommandLine.arguments.contains) { runCLI() }
+if ["--import-runtastic", "--import-health", "--import-strava", "--api", "--export"].contains(where: CommandLine.arguments.contains) { runCLI() }
 if let o = CommandLine.arguments.dropFirst().first(where: { $0.hasPrefix("--") && !["--route", "--data"].contains($0) }) {
     print("Unknown option \(o)"); exit(2)
 }
