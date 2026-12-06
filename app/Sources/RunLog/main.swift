@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import UniformTypeIdentifiers
 
 /// Bridge: `window.webkit.messageHandlers.api.postMessage({method, path, body})` → Promise<JSON string>.
 final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
@@ -117,11 +118,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         guard FileManager.default.fileExists(atPath: dataRoot.path) else { return false }
         let a = API(root: dataRoot, webDir: webDir)
         a.onChange = { [weak self] in DispatchQueue.main.async { self?.notifyPage() } }
-        a.chooseFolder = { message, prompt, create in
+        a.chooseFolder = { message, prompt, create, files in
             var picked: URL?
             let pick = {
                 let p = NSOpenPanel()
-                p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = create
+                p.canChooseDirectories = true; p.canChooseFiles = files; p.canCreateDirectories = create
+                if files { p.allowedContentTypes = [.zip]; p.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first }
                 p.message = message; p.prompt = prompt
                 if p.runModal() == .OK { picked = p.url }
             }
@@ -232,6 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         window?.makeKeyAndOrderFront(nil)
     }
 
+    @objc func importHealth(_ sender: Any?) { webView?.evaluateJavaScript("window.actions && window.actions.importHealth()") }
     @objc func importRuntastic(_ sender: Any?) { webView?.evaluateJavaScript("window.actions && window.actions.importRuntastic()") }
     @objc func exportPage(_ sender: Any?) { webView?.evaluateJavaScript("window.actions && window.actions.exportPage()") }
     @objc func syncData(_ sender: Any?) { webView?.evaluateJavaScript("window.actions && window.actions.sync()") }
@@ -269,7 +272,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             item("Quit RunLog", #selector(NSApplication.terminate(_:)), "q"),
         ])
         sub("File", [
-            item("Import Runtastic Export…", #selector(importRuntastic(_:)), "i"),
+            item("Import Apple Health Export…", #selector(importHealth(_:)), "i"),
+            item("Import Runtastic Export…", #selector(importRuntastic(_:)), ""),
             item("Export Page for Phone…", #selector(exportPage(_:)), "e"),
             .separator(),
             item("Sync", #selector(syncData(_:)), "s"),
@@ -300,6 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
 
 /// Headless use (data folder from the app's settings, or `--data <folder>`):
 ///   --import-runtastic <folder>   import an export and commit
+///   --import-health <zip|folder>  import an Apple Health export and commit
 ///   --api /api/...                what the page receives (add --post '<json>' to send a POST)
 ///   --export <folder>             write the static page (as File > Export Page for Phone)
 func runCLI() -> Never {
@@ -317,6 +322,16 @@ func runCLI() -> Never {
                   + (r.skipped.isEmpty ? "" : "; skipped sport types \(r.skipped)") + (r.committed ? " — committed" : ""))
             exit(0)
         }
+        if let f = opt("--import-health") {
+            let t = Date()
+            let r = try api.importHealth(URL(fileURLWithPath: (f as NSString).expandingTildeInPath)) {
+                FileHandle.standardError.write(Data("  \($0)\n".utf8))
+            }
+            print("\(r.merge.new) new, \(r.merge.updated) updated, \(r.merge.same) already there, \(r.duplicates) duplicates"
+                  + " in \(Int(Date().timeIntervalSince(t))) s" + (r.committed ? " — committed" : ""))
+            print("skipped workout types: \(r.skipped.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
+            exit(0)
+        }
         if let d = opt("--export") { print(try api.export(to: URL(fileURLWithPath: (d as NSString).expandingTildeInPath))); exit(0) }
         if let path = opt("--api") {
             let post = opt("--post").flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
@@ -327,7 +342,7 @@ func runCLI() -> Never {
     print("Unknown option"); exit(2)
 }
 
-if ["--import-runtastic", "--api", "--export"].contains(where: CommandLine.arguments.contains) { runCLI() }
+if ["--import-runtastic", "--import-health", "--api", "--export"].contains(where: CommandLine.arguments.contains) { runCLI() }
 if let o = CommandLine.arguments.dropFirst().first(where: { $0.hasPrefix("--") && !["--route", "--data"].contains($0) }) {
     print("Unknown option \(o)"); exit(2)
 }

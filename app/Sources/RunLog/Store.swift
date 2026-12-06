@@ -11,9 +11,14 @@ struct Activity {
     var wall: [Double] = [], moving: [Double?] = [], d: [Double] = [], lat: [Double] = [], lon: [Double] = [], ele: [Double?] = []
     // heart rate: seconds since t0, bpm
     var hrT: [Double] = [], hrV: [Double] = []
-    // pool swims: duration of each length in seconds (consecutive), pool length in metres
-    var lengths: [Double]?
+    // workout events (seconds since t0): pauses [from, to]; segment markers you set; the device's split
+    // events [start, duration] (Apple: one chain per km and one per mile; swims: sets)
+    var pauses: [[Double]] = [], markers: [Double] = [], segments: [[Double]] = []
+    // swims: every length [start since t0, seconds, stroke style, SWOLF]; pool length in metres
+    var laps: [[Double]] = []
     var pool: Double?
+    // the route has no usable times (Strava wrote some runs to Health that way): map only, no paces or bests
+    var untimed = false
 
     var hasTrack: Bool { wall.count > 1 }
 }
@@ -72,9 +77,16 @@ struct Store {
         ]
         if let e = a.elev { head.append(("elev", num(e, 1))) }
         if let h = a.hr { head.append(("hr", "[" + h.map(String.init).joined(separator: ",") + "]")) }
-        if let p = a.pool { head.append(("pool", num(p, 1))) }
-        if let l = a.lengths { head.append(("lengths", "[" + l.map { num($0, 2) }.joined(separator: ",") + "]")) }
+        if let p = a.pool { head.append(("pool", num(p, 2))) }
+        if a.untimed { head.append(("untimed", "true")) }
+        func rows(_ r: [[Double]], _ places: Int) -> String { "[" + r.map { "[" + $0.map { num($0, places) }.joined(separator: ",") + "]" }.joined(separator: ",") + "]" }
+        if !a.pauses.isEmpty { head.append(("pauses", rows(a.pauses, 1))) }
+        if !a.markers.isEmpty { head.append(("markers", "[" + a.markers.map { num($0, 1) }.joined(separator: ",") + "]")) }
+        if !a.segments.isEmpty { head.append(("segments", rows(a.segments, 1))) }
         var blocks = head.map { " \(s($0.0)): \($0.1)" }
+        if !a.laps.isEmpty {
+            blocks.append(" \"laps\": [\n" + a.laps.map { "  [" + $0.map { num($0, 2) }.joined(separator: ",") + "]" }.joined(separator: ",\n") + "\n ]")
+        }
         if a.hasTrack {
             blocks.append(" \"t0\": \(num(a.t0, 3))")
             let hasEle = a.ele.contains { $0 != nil }
@@ -111,7 +123,10 @@ struct Store {
         a.elev = dbl(o["elev"])
         a.hr = (o["hr"] as? [NSNumber])?.map(\.intValue)
         a.pool = dbl(o["pool"])
-        a.lengths = (o["lengths"] as? [NSNumber])?.map(\.doubleValue)
+        a.untimed = o["untimed"] as? Bool ?? false
+        func rows(_ k: String) -> [[Double]] { ((o[k] as? [[Any]]) ?? []).map { $0.map { dbl($0) ?? 0 } } }
+        a.pauses = rows("pauses"); a.segments = rows("segments"); a.laps = rows("laps")
+        a.markers = ((o["markers"] as? [NSNumber]) ?? []).map(\.doubleValue)
         a.t0 = dbl(o["t0"]) ?? 0
         if let rows = o["samples"] as? [[Any]] {
             for r in rows where r.count >= 5 {

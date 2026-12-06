@@ -105,6 +105,13 @@ window.actions = {
     MSG = `Imported ${r.folder.split("/").pop()}: ${m.new} new, ${m.updated} updated, ${m.same} already there.`
       + (Object.keys(r.skipped || {}).length ? ` Skipped other sports: ${Object.entries(r.skipped).map(([k, v]) => `type ${k} ×${v}`).join(", ")}.` : "");
   }),
+  importHealth: () => act("Importing Apple Health (about 30 s)", () => api("POST", "/api/import/health"), r => {
+    if (r.cancelled) return;
+    const m = r.merge;
+    MSG = `Imported ${r.folder.split("/").pop()}: ${m.new} new, ${m.updated} updated, ${m.same} already there`
+      + (r.duplicates ? `, ${r.duplicates} duplicate${r.duplicates > 1 ? "s" : ""} skipped (the same session from another app)` : "") + "."
+      + (Object.keys(r.skipped || {}).length ? ` Other workouts left out: ${Object.entries(r.skipped).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(", ")}.` : "");
+  }),
   exportPage: () => act("Exporting", () => api("POST", "/api/export"), r => { if (!r.cancelled) MSG = `Exported to ${r.path}`; }),
   exclude: async (id, key) => {
     const a = BYID[id];
@@ -270,23 +277,38 @@ function session(id, mode, arg) {
 
   const head = `<div class="hd" style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px">
       <h2 style="font-size:20px">${a.sport === "swim" ? "Swim" : "Run"} · ${dayLong(a.start)}, ${clock(a.start)}</h2>
-      <span class="tag">${typeOf(a)}</span>${a.iv ? `<span class="tag">${esc(a.iv.label)}</span>` : ""}${rankBadges(a)}</div>`;
+      <span class="tag">${typeOf(a)}</span>${a.segs ? `<span class="tag">${a.segs} segments</span>` : ""}${a.iv ? `<span class="tag">${esc(a.iv.label)}</span>` : ""}${rankBadges(a)}</div>`;
   const movingNote = d && d.moving_time && Math.abs(d.moving_time - a.dur) > 60 ? `moving ${dur(d.moving_time)} by GPS` : "";
   const tiles = `<div class="tiles">${tile("Distance", distText(a.dist, a.sport))}${tile("Time", dur(a.dur), movingNote)}
       ${tile("Pace", `${pace(a.dur, a.dist, a.sport)} <span class="sub">${paceUnit(a.sport)}</span>`)}
-      ${tile("Elevation gain", a.elev != null ? `${n0.format(a.elev)} m` : "–")}
+      ${a.sport === "swim" && a.laps ? tile("Lengths", `${a.laps} <span class="sub">× ${n0.format(a.pool)} m</span>`, a.swolf ? `SWOLF ${n0.format(a.swolf)} avg` : "")
+        : tile("Elevation gain", a.elev != null ? `${n0.format(a.elev)} m` : "–")}
       ${tile("Heart rate", a.hr ? `${a.hr[0]} <span class="sub">avg</span>` : "–", a.hr ? `max ${a.hr[1]}` : "")}</div>`;
 
-  if (!a.has_track) {
-    return nav + head + tiles + `<div class="card empty">${a.manual ? "Entered by hand" : a.env === "indoor" ? "Indoor run" : "No GPS track"}: it counts toward total distance only.</div>`;
-  }
   const detailReady = d && d !== "loading" && !d.error;
+  const err = d?.error ? `<div class="msg err">${esc(d.error)}</div>` : "";
+  if (!a.has_track) {
+    if (detailReady && d.hr?.length) AFTER.push(() => hrTimeChart(d));
+    const hrCard = detailReady && d.hr?.length ? `<div class="card mb"><div class="hd"><h3>Heart rate</h3></div><div class="chart" id="hrtchart"></div></div>` : "";
+    if (a.sport === "swim" && a.laps) {
+      return nav + head + tiles + err + `<div class="g21"><div class="stack">${detailReady ? lapsCard(d, a, hl) : `<div class="card"><p class="busy">Loading…</p></div>`}</div>
+        <div class="stack">${sessionRecords(a)}</div></div>` + hrCard;
+    }
+    const why = a.manual ? "Entered by hand" : a.env === "indoor" ? "Indoor run" : a.sport === "swim" ? "No lengths recorded" : a.src === "health" ? "No GPS track in Apple Health (recorded by another app)" : "No GPS track";
+    return nav + head + tiles + err + `<div class="card empty mb">${why}: it counts toward total distance only.</div>`
+      + (detailReady && d.splits.length ? splitsCard(d, a) : "") + hrCard;
+  }
+  if (a.untimed) {
+    if (detailReady) AFTER.push(() => sessionMap(d, []));
+    return nav + head + tiles + err + `<div class="card mapcard mb"><div class="hd"><h3>Route</h3><span class="sub">route without times (written to Health by Strava): map and total distance only</span></div>
+      <div class="map" id="smap">${detailReady ? "" : `<p class="busy" style="padding:12px">Loading…</p>`}</div></div>`;
+  }
   if (detailReady) AFTER.push(() => sessionMap(d, hl), () => sessionCharts(d, a, hl));
-  return nav + head + tiles + (d?.error ? `<div class="msg err">${esc(d.error)}</div>` : "")
+  return nav + head + tiles + err
     + `<div class="g21">
       <div class="card mapcard"><div class="hd"><h3>Route</h3><span class="sub">${hl.length ? `<b style="color:var(--hl)">■</b> ${esc(hlText)} · <a href="#/activity/${encodeURIComponent(id)}">clear</a>` : a.glitches ? `${a.glitches} GPS glitch${a.glitches > 1 ? "es" : ""} ignored` : ""}</span></div>
         <div class="map" id="smap">${detailReady ? "" : `<p class="busy" style="padding:12px">Loading…</p>`}</div></div>
-      <div class="stack">${sessionRecords(a)}${a.iv ? sessionIntervals(a, mode === "reps") : ""}</div></div>
+      <div class="stack">${sessionRecords(a)}${detailReady && d.segments ? segmentsCard(d, a) : ""}${a.iv ? sessionIntervals(a, mode === "reps") : ""}</div></div>
     <div class="card mb"><div class="hd"><h3>Pace</h3><span class="sub">smoothed over 30 s · faster is higher</span></div><div class="chart" id="pacechart"></div></div>
     ${detailReady && d.points.some(p => p[6] != null) ? `<div class="card mb"><div class="hd"><h3>Heart rate</h3></div><div class="chart" id="hrchart"></div></div>` : ""}
     ${detailReady && d.points.some(p => p[5] != null) ? `<div class="card mb"><div class="hd"><h3>Elevation</h3><span class="sub">GPS altitude</span></div><div class="chart" id="elechart"></div></div>` : ""}
@@ -310,13 +332,14 @@ function sessionRecords(a) {
     const own = RECORDS.excluded.some(x => x.activity === a.id && x.distance === key);
     const btn = RO() ? "" : ex ? (own ? `<button class="small" data-act="restore" data-id="${esc(a.id)}" data-key="${esc(key)}">Restore</button>` : "")
       : `<button class="small" data-act="exclude" data-id="${esc(a.id)}" data-key="${esc(key)}" title="Leave this run out of the ${esc(key)} personal bests">Exclude</button>`;
-    return `<tr class="link${ex ? " x" : ""}" data-go="${segHref(a.id, s, e)}"><td>${esc(key)}</td><td class="r b">${dur(secs)}</td><td class="r">${pace(secs, e - s, a.sport)}</td>
+    const fromWatch = a.be_watch?.includes(key) ? ` <span class="mu" title="The GPS lost the run here: time from the Watch's km splits">Watch splits</span>` : "";
+    return `<tr class="link${ex ? " x" : ""}" data-go="${segHref(a.id, s, e)}"><td>${esc(key)}${fromWatch}</td><td class="r b">${dur(secs)}</td><td class="r">${pace(secs, e - s, a.sport)}</td>
       <td>${ex ? "excluded" : rank === 1 ? `<span class="badge pb">PB</span>` : `#${rank} <span class="mu">of ${efforts(key).length}</span>`}</td><td class="r">${btn}</td></tr>`;
   }).join("");
   return `<div class="card"><div class="hd"><h3>Personal bests in this ${a.sport}</h3>
       ${RO() ? "" : allEx ? `<button class="small" data-act="restore" data-id="${esc(a.id)}" data-key="all">Restore to all</button>`
       : `<button class="small" data-act="exclude" data-id="${esc(a.id)}" data-key="all" title="E.g. a GPS error or a ride in a car">Exclude from all</button>`}</div>
-    <div class="sub" style="margin-bottom:6px">Fastest stretch of each distance in this ${a.sport}, and its place among all your ${a.sport}s. Click a row to see it on the map.</div>
+    <div class="sub" style="margin-bottom:6px">Fastest stretch of each distance in this ${a.sport}, and its place among all your ${a.sport}s. Click a row to see it ${a.has_track ? "on the map" : "in the lengths"}.</div>
     <div class="tw"><table><thead><tr><th>Distance</th><th class="r">Time</th><th class="r">Pace</th><th>Rank</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 
@@ -334,7 +357,7 @@ function splitsCard(d, a) {
   if (!d.splits.length) return "";
   const paces = d.splits.map(([m, s], i) => s / ((m - (i ? d.splits[i - 1][0] : 0)) / 1000));
   const fastest = Math.min(...paces), slowest = Math.max(...paces);
-  return `<div class="card"><div class="hd"><h3>Splits</h3><span class="sub">per km, from the GPS track</span></div><div class="tw"><table>
+  return `<div class="card"><div class="hd"><h3>Splits</h3><span class="sub">${d.splits_from === "watch" ? "per km, as the Watch split them (pauses left out)" : "per km, from the GPS track"}</span></div><div class="tw"><table>
     <thead><tr><th>Km</th><th class="r">Time</th><th class="r">Pace /km</th><th style="width:50%"></th></tr></thead><tbody>
     ${d.splits.map(([m, s], i) => {
       const len = m - (i ? d.splits[i - 1][0] : 0), p = paces[i];
@@ -342,6 +365,56 @@ function splitsCard(d, a) {
       return `<tr><td>${len < 999 ? km(m) : Math.round(m / 1000)}</td><td class="r">${dur(s)}</td><td class="r ${p === fastest ? "b" : ""}">${dur(p)}</td>
         <td><div class="splitbar" style="width:${w.toFixed(0)}%"></div></td></tr>`;
     }).join("")}</tbody></table></div></div>`;
+}
+
+function segmentsCard(d, a) {
+  const segs = d.segments, paces = segs.map(([s, e, t]) => t / ((e - s) / 1000));
+  const fastest = Math.min(...paces);
+  return `<div class="card"><div class="hd"><h3>Your segments</h3><span class="sub">marked on the Watch</span></div>
+    <div class="tw"><table><thead><tr><th>#</th><th class="r">Distance</th><th class="r">Time</th><th class="r">Pace</th></tr></thead><tbody>
+    ${segs.map(([s, e, t], i) => `<tr class="link" data-go="${segHref(a.id, s, e)}"><td>${i + 1}</td><td class="r">${km(e - s)} km</td><td class="r">${dur(t)}</td>
+      <td class="r${paces[i] === fastest ? " b" : ""}">${pace(t, e - s, "run")}</td></tr>`).join("")}
+    </tbody></table></div><div class="sub" style="margin-top:6px">Click a segment to see it on the map and the charts.</div></div>`;
+}
+
+const STROKES = ["–", "Mixed", "Freestyle", "Backstroke", "Breaststroke", "Butterfly", "Kickboard"];
+/** Pool lengths grouped into sets (a rest over 5 s starts a new set). hl: [[start_m, end_m]] to highlight. */
+function lapsCard(d, a, hl) {
+  const L = d.laps || [], pool = a.pool || 25;
+  const sets = [];
+  L.forEach((l, i) => {
+    const prev = L[i - 1], rest = prev ? l[0] - (prev[0] + prev[1]) : 0;
+    if (!prev || rest > 5) sets.push({ rest: prev ? rest : 0, laps: [] });
+    sets[sets.length - 1].laps.push({ i, l });
+  });
+  const inHl = i => hl.some(([s, e]) => i * pool >= s - 0.1 && (i + 1) * pool <= e + 0.1);
+  const rows = sets.map((st, k) => {
+    const first = st.laps[0].l, last = st.laps[st.laps.length - 1].l, m = st.laps.length * pool, t = last[0] + last[1] - first[0];
+    const strokes = [...new Set(st.laps.map(x => x.l[2]))].map(x => STROKES[x] || "–").join(", ");
+    return `<tr class="set"><td colspan="2">Set ${k + 1} · ${st.laps.length} × ${n0.format(pool)} m${st.rest ? ` <span class="mu">after ${dur(st.rest)} rest</span>` : ""}</td>
+        <td class="r">${dur(t)}</td><td class="r">${pace(t, m, "swim")}</td><td>${esc(strokes)}</td><td></td></tr>`
+      + st.laps.map(({ i, l }) => `<tr class="${inHl(i) ? "hl" : ""}"><td class="mu">${i + 1}</td><td class="r">${n0.format((i + 1) * pool)} m</td><td class="r">${dur(l[1])}</td>
+        <td class="r">${pace(l[1], pool, "swim")}</td><td>${STROKES[l[2]] || "–"}</td><td class="r">${l[3] ? n0.format(l[3]) : ""}</td></tr>`).join("");
+  }).join("");
+  return `<div class="card"><div class="hd"><h3>Lengths</h3><span class="sub">${L.length} × ${n0.format(pool)} m in ${sets.length} set${sets.length > 1 ? "s" : ""}</span></div>
+    <div class="tw"><table class="laps"><thead><tr><th>#</th><th class="r">At</th><th class="r">Time</th><th class="r">Pace /100m</th><th>Stroke</th><th class="r">SWOLF</th></tr></thead>
+    <tbody>${rows}</tbody></table></div></div>`;
+}
+
+/** Heart rate over elapsed time, for sessions without a GPS track. */
+function hrTimeChart(d) {
+  const el = document.getElementById("hrtchart"); if (!el) return;
+  // a gap over 2 minutes (heart rate under water arrives in bursts) breaks the line
+  const pts = d.hr.flatMap(([t, v], i) => i && t - d.hr[i - 1][0] > 120 ? [[t / 60 - 0.01, null], [t / 60, v]] : [[t / 60, v]]);
+  const maxMin = pts[pts.length - 1][0];
+  const vs = pts.map(p => p[1]).filter(v => v != null), step = niceStep(maxMin, 8), ticks = [];
+  for (let m = 0; m <= maxMin; m += step) ticks.push(m);
+  chart(el, {
+    height: 150, x: { min: 0, max: Math.max(1, maxMin), ticks, fmt: v => `${n0.format(v)} min` },
+    y: { min: Math.floor(Math.min(...vs) / 10) * 10, max: Math.ceil(Math.max(...vs) / 10) * 10 + 5 },
+    series: [{ name: "HR", color: css("--s2"), kind: "line", pts }],
+    tip: x => { let best = pts[0]; for (const p of pts) if (p[1] != null && Math.abs(p[0] - x) < Math.abs(best[0] - x)) best = p; return `<div class="mu">${dur(best[0] * 60)}</div>` + tipRow(css("--s2"), `<b>${best[1]}</b> bpm`); },
+  });
 }
 
 // ---------- maps ----------
@@ -426,7 +499,7 @@ function records(selKey) {
   const m = ds.find(d => d.key === key).m;
   const rows = top.map((x, i) => `<tr class="link" data-go="${segHref(x.a.id, x.s, x.e)}">
       <td>${i === 0 ? `<span class="badge pb">PB</span>` : i + 1}</td><td class="r b">${dur(x.secs)}</td><td class="r">${pace(x.secs, m)} <span class="mu">${paceUnit(SPORT)}</span></td>
-      <td>${day(x.a.start)}</td><td class="r mu">${distText(x.a.dist, x.a.sport)} ${x.a.sport}</td><td>${x.a.iv ? `<span class="mu">${esc(x.a.iv.label)}</span>` : ""}</td>
+      <td>${day(x.a.start)}${x.a.be_watch?.includes(key) ? ` <span class="mu" title="GPS lost: time from the Watch's km splits">· Watch splits</span>` : ""}</td><td class="r mu">${distText(x.a.dist, x.a.sport)} ${x.a.sport}</td><td>${x.a.iv ? `<span class="mu">${esc(x.a.iv.label)}</span>` : ""}</td>
       <td class="r">${RO() ? "" : `<button class="small" data-act="exclude" data-id="${esc(x.a.id)}" data-key="${esc(key)}" title="Leave this run out of the ${esc(key)} personal bests">Exclude</button>`}</td></tr>`).join("");
   const ex = RECORDS.excluded.filter(e => (e.distance === key || e.distance === "all") && BYID[e.activity] && BYID[e.activity].sport === SPORT && BYID[e.activity].be?.[key]);
   const exRows = ex.map(e => { const a = BYID[e.activity], v = a.be[key]; return `<tr class="link x" data-go="${segHref(a.id, v[1], v[2])}">
@@ -521,8 +594,10 @@ function dataPage() {
   return `<div class="g2" style="margin-top:12px">
     <div class="card"><h2>Import</h2>
       <p class="sub">Imports are merged: activities already there are skipped, so importing the same export again changes nothing. Each import is committed.</p>
-      <dl style="margin:10px 0"><dt>Runtastic</dt><dd>adidas Running export folder (with Sport-sessions). <button data-act="importRuntastic" ${BUSY ? "disabled" : ""}>Import Runtastic Export…</button></dd>
-      <dt>Apple Health</dt><dd class="mu">Coming next: on the iPhone, Health → your picture → Export All Health Data, then AirDrop the zip to this Mac.</dd></dl></div>
+      <dl style="margin:10px 0"><dt>Apple Health</dt><dd>On the iPhone: Health → your picture → Export All Health Data, then AirDrop the zip to this Mac.
+        Runs and swims come with the Watch's splits, your marked segments and every pool length.
+        <div style="margin-top:6px"><button data-act="importHealth" ${BUSY ? "disabled" : ""}>Import Apple Health Export…</button></div></dd>
+      <dt>Runtastic</dt><dd>adidas Running export folder (with Sport-sessions). <button data-act="importRuntastic" ${BUSY ? "disabled" : ""}>Import Runtastic Export…</button></dd></dl></div>
     <div class="card"><h2>Data folder</h2><dl>
       <dt>Folder</dt><dd>${esc(STATE.data_root)}</dd>
       <dt>Git</dt><dd>${g.repo ? `branch ${esc(g.branch || "")} · ${[g.changes && `${g.changes} unsaved`, g.ahead && `${g.ahead} to push`, g.behind && `${g.behind} to pull`].filter(Boolean).join(", ") || "up to date"}` : "not a git checkout"}</dd>
