@@ -3,7 +3,7 @@
 macOS app (Swift package in `app/`, AppKit + WKWebView) with the UI in `visualizer/` (plain JS, no
 build step). Same architecture as BackupManager. See README.md and docs/DESIGN.md.
 
-- Code: this repo, `main`; code changes go on a feature branch.
+- Code: this repo. Work directly on `main` (commit and push there; no feature branches or PRs — the user decided this 2026-12-06).
 - Data: AppData repo, branch `runlog`, checkout `~/RunLogData` (follow the app-development-guidelines
   skill). Test on a copy: `git clone ~/RunLogData <scratchpad>/data` and pass `--data`; never the real folder.
 - Build: `scripts/build-app.sh`. Check views with `RL_SNAPSHOT=<png> … --route '#/…'`. Snapshots do not show
