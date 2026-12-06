@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RunLog</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff;
+  --ink: #191919; --ink-2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --ring: rgba(11,11,11,0.10);
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --older: #c2c2c2;
+  --accent: #257de0; --hover: rgba(37,125,224,0.08);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919;
+    --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,0.10);
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --older: #474747;
+    --accent: #338ced; --hover: rgba(51,140,237,0.12);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 20px; margin-bottom: 12px; }
+h1 { font-size: 22px; margin: 0; }
+h2 { font-size: 15px; margin: 0 0 2px; }
+.sub { color: var(--ink-2); font-size: 12px; }
+.tabs, .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.tabs button, .chips button {
+  border: 1px solid var(--ring); background: var(--surface); color: var(--ink);
+  padding: 5px 12px; border-radius: 999px; font: inherit; cursor: pointer; }
+.tabs button[aria-pressed="true"], .chips button[aria-pressed="true"] {
+  background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.filters { display: flex; align-items: center; gap: 10px; margin: 4px 0 14px; flex-wrap: wrap; }
+.card { background: var(--surface); border: 1px solid var(--ring); border-radius: 12px; padding: 14px 16px; }
+.card .head { margin-bottom: 10px; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 12px; }
+.tile .v { font-size: 28px; font-weight: 600; line-height: 1.1; margin-top: 4px; }
+.tile .l { color: var(--ink-2); font-size: 12px; }
+.tile .n { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
+.grid2 { display: grid; grid-template-columns: 1.45fr 1fr; gap: 12px; margin-bottom: 12px; }
+.grid2b { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.stack > * + * { margin-top: 12px; }
+.grid2 > *, .grid2b > *, .stack > * { min-width: 0; }
+#map { height: 520px; flex: 1 0 auto; border-radius: 8px; background: #111; }
+.mapcard { display: flex; flex-direction: column; }
+.dark-tiles { filter: grayscale(1) invert(1) brightness(0.55) contrast(1.15); }
+#sel { min-height: 20px; margin-bottom: 8px; font-size: 13px; }
+#sel button { margin-left: 8px; font: inherit; font-size: 12px; border: 1px solid var(--ring);
+  background: none; color: var(--ink-2); border-radius: 6px; cursor: pointer; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-weight: 500; color: var(--ink-2); font-size: 12px; padding: 4px 8px;
+  border-bottom: 1px solid var(--axis); white-space: nowrap; }
+td { padding: 6px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+td.num, th.num { text-align: right; }
+tr.click { cursor: pointer; }
+tr.click:hover td { background: var(--hover); }
+tr.on td { background: var(--hover); }
+tr.total td { font-weight: 600; border-top: 1px solid var(--axis); }
+.muted { color: var(--ink-2); }
+.pb { font-weight: 600; }
+.badge { font-size: 10px; font-weight: 600; border: 1px solid var(--ink-2); color: var(--ink-2);
+  border-radius: 4px; padding: 0 4px; margin-left: 4px; vertical-align: 1px; }
+.reps { color: var(--ink-2); }
+.scroll { overflow-x: auto; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; }
+.chart text { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .dl { fill: var(--ink); font-size: 11px; font-weight: 500; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--ink-2); margin-bottom: 6px; }
+.legend i { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 5px; border-radius: 1px; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--ring);
+  box-shadow: 0 4px 14px rgba(0,0,0,.12); border-radius: 8px; padding: 6px 9px; font-size: 12px;
+  white-space: nowrap; display: none; z-index: 5; font-variant-numeric: tabular-nums; }
+.tip b { font-weight: 600; }
+.tip .k { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+.empty { color: var(--ink-2); padding: 18px 0; }
+ul.plan { margin: 6px 0 0; padding-left: 18px; color: var(--ink-2); }
+@media (max-width: 860px) {
+  .tiles { grid-template-columns: repeat(2, 1fr); }
+  .grid2, .grid2b { grid-template-columns: 1fr; }
+  #map { height: 60vh; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>RunLog</h1>
+    <div class="tabs" id="tabs">
+      <button data-sport="run" aria-pressed="true">Runs</button>
+      <button data-sport="swim" aria-pressed="false">Swims</button>
+    </div>
+    <span class="sub" id="meta"></span>
+  </header>
+
+  <section id="runView">
+    <div class="filters"><span class="sub">Period</span><div class="chips" id="years"></div></div>
+    <div class="tiles" id="tiles"></div>
+
+    <div class="grid2">
+      <div class="card mapcard">
+        <div class="head"><h2>Heatmap</h2><div class="sub">Outdoor GPS runs in the period. Tap a best effort or interval session to highlight it.</div></div>
+        <div id="sel"></div>
+        <div id="map"></div>
+      </div>
+      <div class="stack">
+        <div class="card">
+          <div class="head"><h2>Best efforts</h2><div class="sub" id="pbSub">Fastest segment inside any outdoor run</div></div>
+          <div class="scroll"><table id="pbTable"></table></div>
+        </div>
+        <div class="card">
+          <div class="head"><h2>Interval sessions</h2><div class="sub">Detected from the pace profile — reps grouped by similar length</div></div>
+          <div class="scroll"><table id="ivTable"></table></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid2b">
+      <div class="card">
+        <div class="head"><h2>Cumulative distance</h2><div class="sub">All runs, indoor included</div></div>
+        <div class="chart" id="cumChart"></div>
+      </div>
+      <div class="card">
+        <div class="head"><h2>Year over year</h2><div class="sub">Distance accumulated through each year</div></div>
+        <div class="chart" id="yoyChart"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:12px">
+      <div class="head"><h2>Years</h2><div class="sub">Pace is over outdoor GPS runs only</div></div>
+      <div class="scroll"><table id="yearTable"></table></div>
+    </div>
+    <div class="card">
+      <div class="head"><h2>Best efforts by year</h2><div class="sub"><span class="badge" style="margin:0">PB</span> marks the all-time best</div></div>
+      <div class="scroll"><table id="pbYearTable"></table></div>
+    </div>
+  </section>
+
+  <section id="swimView" hidden>
+    <div class="card" id="swimBody"></div>
+  </section>
+</div>
+
+<script>
+const DATA = /*__DATA__*/null;
+const ACTS = DATA.activities.map(a => ({ ...a, t: new Date(a.start), year: +a.start.slice(0, 4) }));
+const RUNS = ACTS.filter(a => a.sport === 'run');
+const SWIMS = ACTS.filter(a => a.sport === 'swim');
+const RUN_D = DATA.run_distances;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+// ---------------------------------------------------------------- formatting
+const nf1 = new Intl.NumberFormat('en', { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+const nf0 = new Intl.NumberFormat('en', { maximumFractionDigits: 0 });
+const km = m => nf1.format(m / 1000);
+const kmBig = m => (m >= 1e6 ? nf0 : nf1).format(m / 1000);
+function dur(s) {
+  s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`;
+}
+const hours = s => `${nf0.format(s / 3600)} h`;
+const pace = (sec, m) => m > 0 ? dur(sec / (m / 1000)) + ' /km' : '—';
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const day = d => `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ---------------------------------------------------------------- state
+let period = 'all';
+const years = [...new Set(RUNS.map(a => a.year))].sort();
+const inPeriod = a => period === 'all' || a.year === period;
+
+document.getElementById('meta').textContent =
+  `${RUNS.length} runs · ${SWIMS.length} swims · built ${DATA.generated.replace('T', ' ').slice(0, 16)}`;
+
+function chips() {
+  const el = document.getElementById('years');
+  el.innerHTML = ['all', ...years.slice().reverse()].map(y =>
+    `<button data-y="${y}" aria-pressed="${y === period}">${y === 'all' ? 'All time' : y}</button>`).join('');
+  el.querySelectorAll('button').forEach(b => b.onclick = () => {
+    period = b.dataset.y === 'all' ? 'all' : +b.dataset.y;
+    chips(); renderPeriod();
+  });
+}
+
+// ---------------------------------------------------------------- tiles
+function tiles(list) {
+  const dist = list.reduce((s, a) => s + a.dist, 0);
+  const out = list.filter(a => a.env === 'outdoor').reduce((s, a) => s + a.dist, 0);
+  const time = list.reduce((s, a) => s + a.dur, 0);
+  const longest = list.reduce((b, a) => (!b || a.dist > b.dist ? a : b), null);
+  const ivs = list.filter(a => a.iv).length;
+  const T = (l, v, n) => `<div class="card tile"><div class="l">${l}</div><div class="v">${v}</div><div class="n">${n}</div></div>`;
+  document.getElementById('tiles').innerHTML =
+    T('Total distance', `${kmBig(dist)} km`, `outdoor ${kmBig(out)} · indoor ${kmBig(dist - out)}`) +
+    T('Runs', nf0.format(list.length), `${ivs} interval session${ivs === 1 ? '' : 's'}`) +
+    T('Time', hours(time), list.length ? `avg ${km(dist / list.length)} km per run` : '') +
+    T('Longest run', longest ? `${km(longest.dist)} km` : '—', longest ? day(longest.t) : '');
+}
+
+// ---------------------------------------------------------------- best efforts
+function bestOf(list, key) {
+  let best = null;
+  for (const a of list) {
+    const e = a.be && a.be[key];
+    if (e && (!best || e[0] < best.e[0])) best = { a, e };
+  }
+  return best;
+}
+function pbTable(list) {
+  const rows = Object.entries(RUN_D).map(([key, m]) => {
+    const b = bestOf(list, key);
+    if (!b) return `<tr><td>${key}</td><td class="num muted">—</td><td class="num muted"></td><td class="muted">not run yet</td></tr>`;
+    return `<tr class="click" data-id="${b.a.id}" data-r="${b.e[1]},${b.e[2]}" data-what="${key} in ${dur(b.e[0])}">
+      <td>${key}</td><td class="num pb">${dur(b.e[0])}</td><td class="num">${pace(b.e[0], m)}</td><td>${day(b.a.t)}</td></tr>`;
+  });
+  const t = document.getElementById('pbTable');
+  t.innerHTML = `<thead><tr><th>Distance</th><th class="num">Time</th><th class="num">Pace</th><th>Date</th></tr></thead><tbody>${rows.join('')}</tbody>`;
+  t.querySelectorAll('tr.click').forEach(tr => tr.onclick = () => {
+    const [s, e] = tr.dataset.r.split(',').map(Number);
+    select(tr.dataset.id, [[s, e]], tr.dataset.what, tr);
+  });
+  document.getElementById('pbSub').textContent =
+    `Fastest segment inside any outdoor run${period === 'all' ? '' : ' in ' + period}`;
+}
+
+// ---------------------------------------------------------------- intervals
+function ivTable(list) {
+  const rows = list.filter(a => a.iv).reverse().map(a => {
+    const reps = a.iv.reps.map(r => dur(r[2] / ((r[1] - r[0]) / 1000))).join(' · ');
+    return `<tr class="click" data-id="${a.id}"><td>${day(a.t)}</td><td><b>${esc(a.iv.label)}</b></td>
+      <td><div class="reps">${reps}</div></td><td class="num">${a.iv.rec_s ? dur(a.iv.rec_s) : '—'}</td><td class="num">${km(a.dist)}</td></tr>`;
+  });
+  const t = document.getElementById('ivTable');
+  t.innerHTML = rows.length
+    ? `<thead><tr><th>Date</th><th>Session</th><th>Rep pace /km</th><th class="num">Recovery</th><th class="num">km</th></tr></thead><tbody>${rows.join('')}</tbody>`
+    : `<tbody><tr><td class="empty">No interval sessions detected in this period.</td></tr></tbody>`;
+  t.querySelectorAll('tr.click').forEach(tr => tr.onclick = () => {
+    const a = ACTS.find(x => x.id === tr.dataset.id);
+    select(a.id, a.iv.reps.map(r => [r[0], r[1]]), a.iv.label, tr);
+  });
+}
+
+// ---------------------------------------------------------------- map
+let map, heat, overlay, homeBounds;
+function initMap() {
+  map = L.map('map', { preferCanvas: true, zoomControl: true });
+  // OpenStreetMap tiles, darkened in CSS (.dark-tiles) so the heat lines glow
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, className: 'dark-tiles',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+  const renderer = L.canvas({ padding: 0.5 });
+  heat = L.layerGroup().addTo(map);
+  heat.renderer = renderer;
+  // additive blending: overlapping runs glow brighter, like a heatmap
+  renderer.on('update', () => { if (renderer._ctx) renderer._ctx.globalCompositeOperation = 'lighter'; });
+  overlay = L.layerGroup().addTo(map);
+}
+function drawHeat(list) {
+  heat.clearLayers();
+  const tracks = list.filter(a => a.track && a.track.length > 1);
+  if (!tracks.length) { map.setView([43.87, 10.25], 11); return; }
+  for (const a of tracks)
+    L.polyline(a.track.map(p => [p[0], p[1]]), { renderer: heat.renderer, color: '#ff7a2f', weight: 2, opacity: 0.32, interactive: false }).addTo(heat);
+  // frame the area where most runs start (ignore far-away trips)
+  const med = arr => arr.slice().sort((x, y) => x - y)[arr.length >> 1];
+  const lat0 = med(tracks.map(a => a.track[0][0])), lon0 = med(tracks.map(a => a.track[0][1]));
+  const near = tracks.filter(a => Math.abs(a.track[0][0] - lat0) < 0.25 && Math.abs(a.track[0][1] - lon0) < 0.35);
+  homeBounds = L.latLngBounds(near.flatMap(a => a.track.map(p => [p[0], p[1]])));
+  map.fitBounds(homeBounds, { padding: [10, 10] });
+}
+let selRow = null;
+function select(id, ranges, what, row) {
+  const a = ACTS.find(x => x.id === id);
+  overlay.clearLayers();
+  if (selRow) selRow.classList.remove('on');
+  selRow = row; if (row) row.classList.add('on');
+  const sel = document.getElementById('sel');
+  if (!a || !a.track) { sel.textContent = ''; return; }
+  const svg = L.svg();
+  const all = a.track.map(p => [p[0], p[1]]);
+  L.polyline(all, { renderer: svg, color: '#ffffff', weight: 2.5, opacity: 0.85 }).addTo(overlay);
+  for (const [s, e] of ranges) {
+    const seg = a.track.filter(p => p[2] >= s && p[2] <= e).map(p => [p[0], p[1]]);
+    if (seg.length > 1) L.polyline(seg, { renderer: svg, color: '#3fd8ff', weight: 6, opacity: 0.95 }).addTo(overlay);
+  }
+  L.circleMarker(all[0], { renderer: svg, radius: 5, color: '#191919', weight: 2, fillColor: '#ffffff', fillOpacity: 1 }).addTo(overlay);
+  map.fitBounds(L.latLngBounds(all), { padding: [24, 24] });
+  sel.innerHTML = `<b>${day(a.t)}</b> · ${km(a.dist)} km · ${dur(a.dur)} — ${esc(what)} <button id="clr">clear</button>`;
+  document.getElementById('clr').onclick = () => {
+    overlay.clearLayers(); sel.textContent = '';
+    if (selRow) selRow.classList.remove('on'); selRow = null;
+    if (homeBounds) map.fitBounds(homeBounds, { padding: [10, 10] });
+  };
+  if (window.innerWidth < 860) document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+// ---------------------------------------------------------------- charts
+function niceStep(max, n) {
+  const raw = max / n, p = Math.pow(10, Math.floor(Math.log10(raw)));
+  return [1, 2, 2.5, 5, 10].map(m => m * p).find(s => s >= raw);
+}
+// series: [{name, color, width, pts:[[x,y,info]], label}]  (pts sorted by x, step-after)
+function lineChart(el, { series, xMin, xMax, xTicks, xFmt, tipTitle, height = 240 }) {
+  const W = el.clientWidth || 500, H = height;
+  const M = { l: 40, r: series.some(s => s.label) ? 44 : 12, t: 10, b: 24 };
+  const yMax = Math.max(1, ...series.flatMap(s => s.pts.map(p => p[1])));
+  const step = niceStep(yMax, 4), yTop = Math.ceil(yMax / step) * step;
+  const X = x => M.l + (x - xMin) / (xMax - xMin) * (W - M.l - M.r);
+  const Y = y => H - M.b - y / yTop * (H - M.t - M.b);
+  let g = '';
+  for (let v = 0; v <= yTop + 1e-9; v += step)
+    g += `<line x1="${M.l}" x2="${W - M.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${v ? css('--grid') : css('--axis')}"/>
+          <text x="${M.l - 6}" y="${Y(v) + 4}" text-anchor="end">${nf0.format(v)}</text>`;
+  for (const x of xTicks)
+    g += `<text x="${X(x)}" y="${H - 6}" text-anchor="middle">${xFmt(x)}</text>`;
+  let p = '';
+  for (const s of series) {
+    let d = '';
+    s.pts.forEach((pt, i) => {
+      d += i ? `H${X(pt[0]).toFixed(1)}V${Y(pt[1]).toFixed(1)}` : `M${X(pt[0]).toFixed(1)},${Y(pt[1]).toFixed(1)}`;
+    });
+    p += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" stroke-linejoin="round"/>`;
+    if (s.label) {
+      const last = s.pts[s.pts.length - 1];
+      p += `<text class="dl" x="${X(last[0]) + 5}" y="${Y(last[1]) + 4}">${s.label}</text>`;
+    }
+  }
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}">${g}${p}
+    <line class="xh" y1="${M.t}" y2="${H - M.b}" stroke="${css('--axis')}" visibility="hidden"/>
+    <g class="dots"></g><rect class="hit" x="${M.l}" y="0" width="${W - M.l - M.r}" height="${H}" fill="transparent"/></svg><div class="tip"></div>`;
+  const svg = el.querySelector('svg'), tip = el.querySelector('.tip'), xh = el.querySelector('.xh'), dots = el.querySelector('.dots');
+  const at = (pts, x) => { let lo = -1; for (let i = 0; i < pts.length && pts[i][0] <= x; i++) lo = i; return lo < 0 ? null : pts[lo]; };
+  const move = ev => {
+    const r = svg.getBoundingClientRect(), px = (ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left;
+    const x = xMin + (px - M.l) / (W - M.l - M.r) * (xMax - xMin);
+    if (x < xMin || x > xMax) return hide();
+    const vals = series.filter(s => s.tip !== false).map(s => ({ s, p: at(s.pts, x) })).filter(v => v.p).sort((u, v) => v.p[1] - u.p[1]);
+    xh.setAttribute('x1', px); xh.setAttribute('x2', px); xh.setAttribute('visibility', 'visible');
+    dots.innerHTML = vals.map(v => `<circle cx="${px}" cy="${Y(v.p[1])}" r="4" fill="${v.s.color}" stroke="${css('--surface')}" stroke-width="2"/>`).join('');
+    tip.innerHTML = `<div class="muted">${tipTitle(x)}</div>` + vals.map(v =>
+      `<div><span class="k" style="background:${v.s.color}"></span>${v.s.name ? v.s.name + ' ' : ''}<b>${nf0.format(v.p[1])} km</b>${v.p[2] ? ' <span class="muted">' + v.p[2] + '</span>' : ''}</div>`).join('');
+    tip.style.display = 'block';
+    const tw = tip.offsetWidth;
+    tip.style.left = Math.min(Math.max(0, px + 12), W - tw) + 'px';
+    tip.style.top = '8px';
+  };
+  const hide = () => { tip.style.display = 'none'; xh.setAttribute('visibility', 'hidden'); dots.innerHTML = ''; };
+  const hit = el.querySelector('.hit');
+  hit.addEventListener('mousemove', move); hit.addEventListener('mouseleave', hide);
+  hit.addEventListener('touchmove', move, { passive: true }); hit.addEventListener('touchend', hide);
+}
+
+function cumChart() {
+  const el = document.getElementById('cumChart');
+  let c = 0;
+  const pts = RUNS.map(a => { c += a.dist / 1000; return [+a.t, c, `· ${day(a.t)} +${km(a.dist)}`]; });
+  if (!pts.length) { el.innerHTML = '<div class="empty">No runs yet.</div>'; return; }
+  const x0 = +RUNS[0].t, x1 = Math.max(+RUNS[RUNS.length - 1].t, x0 + 864e5);
+  pts.unshift([+RUNS[0].t, 0, '']);
+  const span = (x1 - x0) / 864e5 / 365;
+  const ticks = [];
+  for (let y = RUNS[0].year; y <= RUNS[RUNS.length - 1].year; y++)
+    for (let m = 0; m < 12; m += span > 4 ? 12 : span > 1.5 ? 6 : 3) {
+      const t = +new Date(y, m, 1); if (t >= x0 && t <= x1) ticks.push(t);
+    }
+  lineChart(el, {
+    series: [{ name: '', color: css('--s1'), pts }],
+    xMin: x0, xMax: x1, xTicks: ticks,
+    xFmt: t => { const d = new Date(t); return d.getMonth() ? MON[d.getMonth()] : d.getFullYear(); },
+    tipTitle: t => day(new Date(t)),
+  });
+}
+
+function yoyChart() {
+  const el = document.getElementById('yoyChart');
+  const ys = years.slice().reverse();               // newest first
+  const slot = ['--s1', '--s2', '--s3'];
+  const doy = d => (d - new Date(d.getFullYear(), 0, 1)) / 864e5;
+  const series = ys.map((y, i) => {
+    let c = 0;
+    const list = RUNS.filter(a => a.year === y);
+    const pts = [[0, 0, '']].concat(list.map(a => { c += a.dist / 1000; return [doy(a.t), c, '']; }));
+    const now = new Date();
+    pts.push([y === now.getFullYear() ? doy(now) : 365, c, '']);
+    const recent = i < 3;
+    return { name: String(y), color: recent ? css(slot[i]) : css('--older'), width: recent ? 2 : 1.5,
+             pts, label: recent ? String(y) : '', tip: true, recent };
+  }).reverse();                                       // draw older under newer
+  const legend = series.filter(s => s.recent).reverse().map(s => `<span><i style="background:${s.color}"></i>${s.name}</span>`)
+    .concat(series.some(s => !s.recent) ? [`<span><i style="background:${css('--older')}"></i>Older years</span>`] : []).join('');
+  lineChart(el, {
+    series, xMin: 0, xMax: 365, height: 222,
+    xTicks: [0, 59, 120, 181, 243, 304], xFmt: d => MON[Math.round(new Date(2021, 0, 1 + d).getMonth())],
+    tipTitle: d => { const t = new Date(2021, 0, 1 + Math.floor(d)); return `${t.getDate()} ${MON[t.getMonth()]}`; },
+  });
+  el.insertAdjacentHTML('afterbegin', series.length > 1 ? `<div class="legend">${legend}</div>` : '');
+}
+
+// ---------------------------------------------------------------- tables
+function yearTable() {
+  const row = (label, list, cls = '') => {
+    const dist = list.reduce((s, a) => s + a.dist, 0);
+    const out = list.filter(a => a.env === 'outdoor');
+    const gps = out.filter(a => a.track && !a.manual);
+    const gd = gps.reduce((s, a) => s + a.dist, 0), gt = gps.reduce((s, a) => s + a.dur, 0);
+    const longest = Math.max(0, ...list.map(a => a.dist));
+    return `<tr class="${cls}"><td>${label}</td><td class="num">${list.length}</td><td class="num">${kmBig(dist)}</td>
+      <td class="num">${kmBig(out.reduce((s, a) => s + a.dist, 0))}</td><td class="num">${kmBig(dist - out.reduce((s, a) => s + a.dist, 0))}</td>
+      <td class="num">${hours(list.reduce((s, a) => s + a.dur, 0))}</td><td class="num">${pace(gt, gd)}</td>
+      <td class="num">${km(longest)}</td><td class="num">${list.filter(a => a.iv).length}</td></tr>`;
+  };
+  document.getElementById('yearTable').innerHTML =
+    `<thead><tr><th>Year</th><th class="num">Runs</th><th class="num">km</th><th class="num">Outdoor</th><th class="num">Indoor</th>
+     <th class="num">Time</th><th class="num">Avg pace</th><th class="num">Longest km</th><th class="num">Intervals</th></tr></thead><tbody>` +
+    years.slice().reverse().map(y => row(y, RUNS.filter(a => a.year === y))).join('') +
+    row('All time', RUNS, 'total') + '</tbody>';
+}
+function pbYearTable() {
+  const ys = years.slice().reverse();
+  const rows = Object.keys(RUN_D).map(key => {
+    const all = bestOf(RUNS, key);
+    const cells = ys.map(y => {
+      const b = bestOf(RUNS.filter(a => a.year === y), key);
+      if (!b) return '<td class="num muted">—</td>';
+      const isPb = all && b.a.id === all.a.id;
+      return `<td class="num${isPb ? ' pb' : ''}">${dur(b.e[0])}${isPb ? '<span class="badge">PB</span>' : ''}</td>`;
+    }).join('');
+    return `<tr><td>${key}</td>${cells}</tr>`;
+  });
+  document.getElementById('pbYearTable').innerHTML =
+    `<thead><tr><th>Distance</th>${ys.map(y => `<th class="num">${y}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody>`;
+}
+
+// ---------------------------------------------------------------- swims
+function swimView() {
+  const el = document.getElementById('swimBody');
+  if (!SWIMS.length) {
+    el.innerHTML = `<h2>Swims</h2><div class="empty">No swims imported yet — they will come from the Apple Health export.</div>
+      <div class="sub">Planned, with the same layout as runs:</div>
+      <ul class="plan"><li>Total distance — pool and sea swims together, cumulative and year over year</li>
+      <li>Best efforts on whole 25 m lengths: 50, 100, 200, 400, 800, 1500 m (pool only)</li>
+      <li>Interval sets from the per-length times, e.g. 10 × 100 m</li><li>Stats by year</li></ul>`;
+    return;
+  }
+  el.innerHTML = `<h2>Swims</h2><div class="sub">${SWIMS.length} swims, ${kmBig(SWIMS.reduce((s, a) => s + a.dist, 0))} km</div>`;
+}
+
+// ---------------------------------------------------------------- wiring
+function renderPeriod() {
+  const list = RUNS.filter(inPeriod);
+  tiles(list); pbTable(list); ivTable(list);
+  overlay.clearLayers(); document.getElementById('sel').textContent = '';
+  drawHeat(list.filter(a => a.env === 'outdoor'));
+}
+function renderCharts() { cumChart(); yoyChart(); }
+
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#tabs button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  document.getElementById('runView').hidden = b.dataset.sport !== 'run';
+  document.getElementById('swimView').hidden = b.dataset.sport !== 'swim';
+  if (b.dataset.sport === 'run') { map.invalidateSize(); renderCharts(); }
+});
+
+initMap(); chips(); renderPeriod(); renderCharts(); yearTable(); pbYearTable(); swimView();
+let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(renderCharts, 150); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { renderCharts(); });
+</script>
+</body>
+</html>
