@@ -338,7 +338,8 @@ function sessionRecords(a) {
     const own = RECORDS.excluded.some(x => x.activity === a.id && x.distance === key);
     const btn = RO() ? "" : ex ? (own ? `<button class="small" data-act="restore" data-id="${esc(a.id)}" data-key="${esc(key)}">Restore</button>` : "")
       : `<button class="small" data-act="exclude" data-id="${esc(a.id)}" data-key="${esc(key)}" title="Leave this run out of the ${esc(key)} personal bests">Exclude</button>`;
-    const fromWatch = a.be_watch?.includes(key) ? ` <span class="mu" title="The GPS lost the run here: time from the Watch's km splits">Watch splits</span>` : "";
+    const fromWatch = a.be_watch?.includes(key) ? ` <span class="mu" title="The GPS lost the run here: time from the Watch's km splits">Watch splits</span>`
+      : a.be_whole?.includes(key) ? ` <span class="mu" title="Only the run's totals are known: its average pace over this distance">whole run</span>` : "";
     return `<tr class="link${ex ? " x" : ""}" data-go="${segHref(a.id, s, e)}"><td>${esc(key)}${fromWatch}</td><td class="r b">${dur(secs)}</td><td class="r">${pace(secs, e - s, a.sport)}</td>
       <td>${ex ? "excluded" : rank === 1 ? `<span class="badge pb">PB</span>` : `#${rank} <span class="mu">of ${efforts(key).length}</span>`}</td><td class="r">${btn}</td></tr>`;
   }).join("");
@@ -508,7 +509,7 @@ function records(selKey) {
   const m = ds.find(d => d.key === key).m;
   const rows = top.map((x, i) => `<tr class="link" data-go="${segHref(x.a.id, x.s, x.e)}">
       <td>${i === 0 ? `<span class="badge pb">PB</span>` : i + 1}</td><td class="r b">${dur(x.secs)}</td><td class="r">${pace(x.secs, m)} <span class="mu">${paceUnit(SPORT)}</span></td>
-      <td>${day(x.a.start)}${x.a.be_watch?.includes(key) ? ` <span class="mu" title="GPS lost: time from the Watch's km splits">· Watch splits</span>` : ""}</td><td class="r mu">${distText(x.a.dist, x.a.sport)} ${x.a.sport}</td><td>${x.a.iv ? `<span class="mu">${esc(x.a.iv.label)}</span>` : ""}</td>
+      <td>${day(x.a.start)}${x.a.be_watch?.includes(key) ? ` <span class="mu" title="GPS lost: time from the Watch's km splits">· Watch splits</span>` : x.a.be_whole?.includes(key) ? ` <span class="mu" title="Only the run's totals are known: its average pace over this distance">· whole run</span>` : ""}</td><td class="r mu">${distText(x.a.dist, x.a.sport)} ${x.a.sport}</td><td>${x.a.iv ? `<span class="mu">${esc(x.a.iv.label)}</span>` : ""}</td>
       <td class="r">${RO() ? "" : `<button class="small" data-act="exclude" data-id="${esc(x.a.id)}" data-key="${esc(key)}" title="Leave this run out of the ${esc(key)} personal bests">Exclude</button>`}</td></tr>`).join("");
   const ex = RECORDS.excluded.filter(e => (e.distance === key || e.distance === "all") && BYID[e.activity] && BYID[e.activity].sport === SPORT && BYID[e.activity].be?.[key]);
   const exRows = ex.map(e => { const a = BYID[e.activity], v = a.be[key]; return `<tr class="link x" data-go="${segHref(a.id, v[1], v[2])}">

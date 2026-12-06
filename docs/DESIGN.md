@@ -48,6 +48,8 @@ Requests: `GET /api/state | activities | tracks | activity/<id> | records`;
   otherwise per km on the cleaned stream. **Pace chart**: ±15 s smoothing.
 - **GPS lost** (track < 90 % of the Watch's distance, or no route on an outdoor Watch run): personal bests of
   3K and up from the Watch's km splits (linear inside each km), marked "Watch splits"; GPS results win.
+- **Totals only** (no timed track, no Watch splits: Nike Run Club 2019–2021): a distance of ≥ 90 % of the run
+  gets the run's average pace, marked "whole run"; shorter distances stay unknown.
 - **Your segments**: Marker events (double tap on the Watch) cut the run; distances from the track.
 - **Glitches**: a step faster than 6.5 m/s is dropped and breaks windows — except 1-second steps under 25 m
   (1 Hz jitter on Watch tracks).

@@ -10,6 +10,7 @@ struct Summary: Codable {
     var hr: [Int]?
     var be: [String: [Double]]?          // best time per distance: [seconds, start_m, end_m]
     var beWatch: [String]?               // distances in `be` that come from the Watch's km splits (GPS lost)
+    var beWhole: [String]?               // distances in `be` estimated from the whole run's average pace
     var iv: Analysis.Intervals?
     var glitches: Int?
     var hasTrack: Bool
@@ -67,6 +68,14 @@ final class API: @unchecked Sendable {
             e.summary.be = e.summary.be ?? [:]
             e.summary.be![k] = v
             e.summary.beWatch = (e.summary.beWatch ?? []) + [k]
+        }
+        // only totals known (no timed track, no Watch splits): the distance closest to the whole run, at its average pace
+        if (st?.d.last ?? 0) < 0.5 * a.dist && w.isEmpty && Analysis.watchSplits(a) == nil {
+            for (k, v) in Analysis.wholeRunEfforts(a).sorted(by: { $0.key < $1.key }) where e.summary.be?[k] == nil {
+                e.summary.be = e.summary.be ?? [:]
+                e.summary.be![k] = v
+                e.summary.beWhole = (e.summary.beWhole ?? []) + [k]
+            }
         }
         return e
     }
