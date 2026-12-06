@@ -151,10 +151,16 @@ struct Store {
 
     // MARK: overlays
 
-    /// What another source adds to a session (Strava: name, shoes, and samples when better), kept apart in
-    /// <data>/strava/<session key>.json so re-importing either source never loses the other's part.
-    var overlaysDir: URL { root.appendingPathComponent("strava") }
-    func overlayURL(_ key: String) -> URL { overlaysDir.appendingPathComponent(key + ".json") }
+    /// What another source adds to a session (name, shoes, and samples or heart rate when better), kept apart
+    /// in <data>/<source>/<session key>.json so re-importing any source never loses another's part.
+    /// Applied in this order (a later one wins where both add the same thing).
+    static let overlaySources = ["smashrun", "strava"]
+    func overlayURL(_ key: String, source: String) -> URL {
+        root.appendingPathComponent(source).appendingPathComponent(key + ".json")
+    }
+    func overlayURLs(_ key: String) -> [URL] {
+        Self.overlaySources.map { overlayURL(key, source: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
 
     /// The session with its overlay applied. Watch events (pauses, markers, splits, lengths) stay the session's;
     /// they are shifted to the overlay's time origin when its samples replace the session's.
@@ -162,7 +168,9 @@ struct Store {
         a.name = o.name ?? a.name; a.gear = o.gear ?? a.gear
         let useSamples = o.hasTrack, useHR = o.hrT.count > 2 * a.hrT.count
         guard useSamples || useHR else { return }
-        let shift = a.t0 - o.t0
+        // a session without samples (Nike's totals in Health) has no t0: its events count from its start (the id)
+        let base = a.t0 > 0 ? a.t0 : (AppleHealth.idFormat.date(from: a.id)?.timeIntervalSince1970 ?? o.t0)
+        let shift = base - o.t0
         if useSamples {
             let ownPauses = !a.pauses.isEmpty
             if shift != 0 {
@@ -178,10 +186,10 @@ struct Store {
                 a.moving = a.wall.map { w in max(0, w - a.pauses.reduce(0.0) { $0 + max(0, min(w, $1[1]) - $1[0]) }) }
             } else { a.moving = o.moving; a.pauses = o.pauses }
             a.untimed = false
-            a.trackFrom = "strava"
+            a.trackFrom = o.src
         }
         if useHR {
-            let k = o.t0 - a.t0
+            let k = o.t0 - (useSamples ? o.t0 : base)
             a.hrT = o.hrT.map { $0 + k }; a.hrV = o.hrV
             if a.hr == nil { a.hr = o.hr }
         }
@@ -191,7 +199,7 @@ struct Store {
         var w = 0, same = 0
         for o in list {
             guard let k = o.forKey else { continue }
-            let url = overlayURL(k), text = Self.dumps(o)
+            let url = overlayURL(k, source: o.src), text = Self.dumps(o)
             if (try? String(contentsOf: url, encoding: .utf8)) == text { same += 1; continue }
             try writeAtomically(text, to: url); w += 1
         }

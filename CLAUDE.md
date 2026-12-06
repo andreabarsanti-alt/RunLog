@@ -19,6 +19,9 @@ build step). Same architecture as BackupManager. See README.md and docs/DESIGN.m
 - Rules: indoor/manual runs and sea swims count only toward total distance; pool swims use 25 m lengths.
 - Sources and the export strategy: docs/DATA-SOURCES.md. Apple Health is the source of truth (Watch splits,
   markers, lengths); the main XML is streamed line by line from `unzip -p` (its name is localised).
-  Strava fills gaps through overlays (`strava/<key>.json`, `Store.applyOverlay`); a session's analysis cache
-  stamp includes its overlay. Samples may lack GPS (lat/lon NaN in memory, null in files).
-- Releases: `scripts/release.sh <version> "notes"` (tag + GitHub release); the app's update check is `Update.swift` (git ls-remote on the private repo, no GitHub API).
+  Smashrun (Nike Run Club TCX) and Strava fill gaps through overlays (`smashrun/<key>.json`, `strava/<key>.json`,
+  applied in that order by `Store.applyOverlay`); a session's analysis cache stamp includes its overlays. A session
+  without samples has t0 = 0: overlays use its start (the id) as the time origin. Smashrun rounds starts to the
+  minute, so its track is aligned to the session's start. Samples may lack GPS (lat/lon NaN in memory, null in files).
+- Releases: `scripts/release.sh <version> "notes"` (tag + GitHub release). The repo is public: `Update.swift` checks the GitHub API without sign-in and Download & Install replaces /Applications/RunLog.app.
+- The data repository is a setting (`DataRepo`, UserDefaults `dataRepository`/`dataBranch`; prefilled on this Mac), never a URL in the code.

@@ -66,7 +66,7 @@ the start time is stable across exports.
 | Period | Recorded with | In Health | Consequence |
 |---|---|---|---|
 | 2018 – Sep 2019 | Runtastic | summaries | covered by the Runtastic import (with GPS) |
-| 2019 – 2021 | **Nike Run Club** | **totals and heart rate only, no route** (318 runs) | count toward totals; no map or splits; every distance up to the run's gets its average pace ("whole run", an upper bound), e.g. 10K 52:01 on 12 Dec 2019; the Smashrun export can replace these with real times |
+| 2019 – 2021 | **Nike Run Club** | **totals and heart rate only, no route** (318 runs) | count toward totals; no map or splits; **route, times and heart rate from the Smashrun export** (see below); the 9 runs Smashrun lacks keep the "whole run" average-pace bound |
 | 2022 | Strava (written back to Health) | **route without times** (68 runs: every point has the same time) | map and heatmap only (`untimed`); no paces or bests |
 | 2021 pool swims | older watchOS | lengths without durations | lengths listed; no swim personal bests |
 | 2022 → today | Apple Watch | everything | complete; when the GPS failed mid-run (e.g. 24 Nov 2024 marathon), bests of 3K and up come from the Watch's km splits |
@@ -128,3 +128,19 @@ A web page alone cannot read Health: on iOS only an installed app can use Health
 - Pool swims: personal bests on whole 25 m lengths, timed from the start of the first to the end of the last.
 - Personal bests can be excluded per distance or per session (`personal-bests.json`), e.g. a miscounted length.
 - Imported data is the truth for sessions; your decisions live apart, so a re-import never loses them.
+
+## Nike Run Club through Smashrun (Dec 2026)
+
+Nike Run Club gave Health only totals and heart rate for its 2019–2021 runs. Smashrun (connected to Nike) exports
+every run as TCX: GPS, Nike's distance, time and heart rate every 2–3 s, and the run's notes.
+
+**File › Import Smashrun Export (Nike Run Club)…** (folder or zip; `--import-smashrun`): matched to the sessions
+like the Strava archive, what it adds goes into `smashrun/<session key>.json` (applied before Strava's overlay).
+Notes become the session's name. Result: 309 of 310 runs matched, 302 got their route and times, 1 new session.
+
+- Smashrun rounds each start to the minute (all its times shift with it): the track is aligned to the session's
+  exact start, so the Watch-era pause events in Health line up.
+- Nike's points are 2–3 s apart with whole-second times: steps of up to 3 s and 25 m count as jitter, not glitches
+  (otherwise a run is cut into pieces and its 10K disappears).
+- With a timed track, the "whole run" average-pace bound is not used: Nike's total distance can disagree with
+  the track (26 Jan 2020: 10.207 km by Nike, 10.18 km along the track; official race time 50:04).

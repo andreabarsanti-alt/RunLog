@@ -63,7 +63,10 @@ final class API: @unchecked Sendable {
         e.summary.name = a.name; e.summary.gear = a.gear; e.summary.trackFrom = a.trackFrom
         // Every distance takes the best evidence there is: the exact fastest stretch of the track (or lengths),
         // or a bound from the Watch's km splits, or from the session's average pace — whichever is fastest.
-        let watch = Analysis.watchSplitEfforts(a), whole = Analysis.wholeRunEfforts(a)
+        // The average-pace bound only stands in for a missing track: with a timed track covering the session, the
+        // track itself is the better evidence (the totals can disagree with it: Nike's distance vs the GPS).
+        let tracked = (a.hasTrack && !a.untimed ? Analysis.clean(a).d.last ?? 0 : 0) >= 0.9 * a.dist
+        let watch = Analysis.watchSplitEfforts(a), whole = tracked ? [:] : Analysis.wholeRunEfforts(a)
         for k in Set(watch.keys).union(whole.keys).sorted() {
             let own = e.summary.be?[k]?[0] ?? .infinity
             let w = watch[k]?[0] ?? .infinity, h = whole[k]?[0] ?? .infinity
@@ -113,8 +116,10 @@ final class API: @unchecked Sendable {
             guard let a = try? FileManager.default.attributesOfItem(atPath: f.path) else { return nil }
             return "\((a[.size] as? NSNumber)?.intValue ?? 0)-\(Int((a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0))"
         }
-        // a session's stamp covers its overlay too
-        let stamps = files.map { f -> String in (stamp(f) ?? "") + (stamp(store.overlayURL(Store.key(f))).map { "+" + $0 } ?? "") }
+        // a session's stamp covers its overlays too
+        let stamps = files.map { f -> String in
+            (stamp(f) ?? "") + Store.overlaySources.map { s in stamp(store.overlayURL(Store.key(f), source: s)).map { "+\(s)" + $0 } ?? "" }.joined()
+        }
         var result = [IndexCache.Entry?](repeating: nil, count: files.count)
         var todo: [Int] = []
         for i in files.indices {
@@ -138,11 +143,10 @@ final class API: @unchecked Sendable {
         return map.values.sorted { $0.summary.start < $1.summary.start }
     }
 
-    /// A session with what Strava adds to it (see Store.applyOverlay).
+    /// A session with what other sources (Smashrun, Strava) add to it (see Store.applyOverlay).
     func loadMerged(_ url: URL) throws -> Activity {
         var a = try Store.load(url)
-        let o = store.overlayURL(Store.key(url))
-        if FileManager.default.fileExists(atPath: o.path), let ov = try? Store.load(o) { Store.applyOverlay(ov, to: &a) }
+        for o in store.overlayURLs(Store.key(url)) { if let ov = try? Store.load(o) { Store.applyOverlay(ov, to: &a) } }
         return a
     }
 
@@ -306,14 +310,30 @@ final class API: @unchecked Sendable {
         let (dir, cleanup) = try Strava.folder(url)
         defer { cleanup() }
         let r = try Strava.load(dir, progress: progress)
+        return try importOverlays(r, src: "strava", from: url,
+                                  message: { "Import Strava archive \(url.lastPathComponent): \($0.matched) matched (\($0.track) better tracks, \($0.heartRate) heart rate), \($0.merge.new) Strava-only" })
+    }
+
+    /// A Smashrun export (Nike Run Club runs as TCX files): matched and overlaid like the Strava archive.
+    func importSmashrun(_ url: URL, progress: ((String) -> Void)? = nil) throws -> StravaResult {
+        let (dir, cleanup) = try Smashrun.folder(url)
+        defer { cleanup() }
+        let r = try Smashrun.load(dir, progress: progress)
+        return try importOverlays(r, src: "smashrun", from: url,
+                                  message: { "Import Smashrun export \(url.lastPathComponent): \($0.matched) matched (\($0.track) better tracks, \($0.heartRate) heart rate), \($0.merge.new) Smashrun-only" })
+    }
+
+    /// Another source's activities onto the sessions: what each adds goes into an overlay
+    /// (<data>/<src>/<session key>.json); what matches nothing becomes a session of its own.
+    func importOverlays(_ r: Strava.Result, src: String, from url: URL, message: (StravaResult) -> String) throws -> StravaResult {
         let l = DataLock.of(root); l.lock(); defer { l.unlock() }
         var targets: [(start: Double, e: IndexCache.Entry)] = []
-        for e in entries() where e.summary.src != "strava" {
+        for e in entries() where e.summary.src != src {
             if let t = Self.epochStart(e.summary) { targets.append((t, e)) }
         }
         var used = Set<String>()
         var overlays: [Activity] = [], standalone: [Activity] = []
-        var res = StravaResult(folder: url.path, overlays: 0, unchanged: 0, merge: Store.MergeResult(), skipped: r.skipped, committed: false)
+        var res = StravaResult(source: src, folder: url.path, overlays: 0, unchanged: 0, merge: Store.MergeResult(), skipped: r.skipped, committed: false)
         // Matching, in three passes: starts within 3 min; then time ranges overlapping by half the shorter
         // (a race recorded apart from the warm-up); then, for an entry typed in on Strava (no file), the only
         // session of that sport on that day.
@@ -351,19 +371,22 @@ final class API: @unchecked Sendable {
             let file = root.appendingPathComponent(best.e.summary.file)
             guard let a = try? Store.load(file) else { continue }
             var o = Activity()
-            o.id = it.act.id; o.src = "strava"; o.sport = it.act.sport; o.env = a.env; o.start = it.act.start
+            o.id = it.act.id; o.src = src; o.sport = it.act.sport; o.env = a.env; o.start = it.act.start
             o.dist = it.act.dist; o.dur = it.act.dur
+            // Smashrun rounds a run's start to the minute (all its times move with it); the session's start is exact
+            var item = it.act
+            if src == "smashrun", abs(best.start - it.startEpoch) < 60 { item.t0 = best.start }
             o.name = it.act.name; o.gear = it.act.gear; o.forKey = Store.key(file)
             let ref = max(a.dist, it.act.dist)
             let canTrack = a.env == "outdoor" && !a.manual || a.env == "open_water"
-            if canTrack && Self.coverage(a, of: ref) < 0.9 && Self.coverage(it.act, of: ref) >= 0.9 {
-                o.t0 = it.act.t0
+            if canTrack && Self.coverage(a, of: ref) < 0.9 && Self.coverage(item, of: ref) >= 0.9 {
+                o.t0 = item.t0
                 o.wall = it.act.wall; o.moving = it.act.moving; o.d = it.act.d; o.lat = it.act.lat; o.lon = it.act.lon; o.ele = it.act.ele
                 o.pauses = it.act.pauses
                 res.track += 1
             }
-            if it.act.hrT.count > 2 * a.hrT.count {      // none, or much sparser than Strava's
-                o.t0 = it.act.t0; o.hrT = it.act.hrT; o.hrV = it.act.hrV; o.hr = it.act.hr
+            if it.act.hrT.count > 2 * a.hrT.count {      // none, or much sparser than this source's
+                o.t0 = item.t0; o.hrT = it.act.hrT; o.hrV = it.act.hrV; o.hr = it.act.hr
                 res.heartRate += 1
             }
             if o.name != nil || o.gear != nil { res.named += 1 }
@@ -372,7 +395,7 @@ final class API: @unchecked Sendable {
         let w = try store.writeOverlays(overlays)
         res.overlays = w.written; res.unchanged = w.same
         res.merge = try store.merge(standalone)
-        res.committed = git.commit("Import Strava archive \(url.lastPathComponent): \(res.matched) matched (\(res.track) better tracks, \(res.heartRate) heart rate), \(res.merge.new) Strava-only")
+        res.committed = git.commit(message(res))
         invalidate()
         return res
     }
@@ -458,6 +481,13 @@ final class API: @unchecked Sendable {
             if file == nil { file = chooseFolder?("Choose the Strava archive: the export_… folder (with activities.csv) or its zip", "Import", false, true) }
             guard let f = file else { return try j(["cancelled": true]) }
             let res = try importStrava(f)
+            onChange?()
+            return try j(res)
+        case ("POST", "import", 2) where r[1] == "smashrun":
+            var file = (body["path"] as? String).map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            if file == nil { file = chooseFolder?("Choose the Smashrun export: the folder of .tcx files, or its zip", "Import", false, true) }
+            guard let f = file else { return try j(["cancelled": true]) }
+            let res = try importSmashrun(f)
             onChange?()
             return try j(res)
         case ("POST", "import", 2) where r[1] == "health":

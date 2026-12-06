@@ -121,6 +121,11 @@ window.actions = {
       + `, ${r.merge.new} new Strava-only session${r.merge.new === 1 ? "" : "s"}.`
       + (Object.keys(r.skipped || {}).length ? ` Other sports left out: ${Object.entries(r.skipped).map(([k, v]) => `${k} ${v}`).join(", ")}.` : "");
   }),
+  importSmashrun: () => act("Importing Smashrun", () => api("POST", "/api/import/smashrun"), r => {
+    if (r.cancelled) return;
+    MSG = `Smashrun: ${r.matched} runs matched sessions here (${r.track} got their route and times, ${r.heart_rate} heart rate)`
+      + `, ${r.merge.new} new Smashrun-only session${r.merge.new === 1 ? "" : "s"}.`;
+  }),
   exportPage: () => act("Exporting", () => api("POST", "/api/export"), r => { if (!r.cancelled) MSG = `Exported to ${r.path}`; }),
   exclude: async (id, key) => {
     const a = BYID[id];
@@ -288,7 +293,7 @@ function session(id, mode, arg) {
 
   const head = `<div class="hd" style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px">
       <h2 style="font-size:20px">${a.name ? `${esc(a.name)} · ` : ""}${a.sport === "swim" ? "Swim" : "Run"} · ${dayLong(a.start)}, ${clock(a.start)}</h2>
-      <span class="tag">${typeOf(a)}</span>${a.gear ? `<span class="tag">${esc(a.gear)}</span>` : ""}${a.src === "strava" ? `<span class="tag">Strava only</span>` : ""}${a.segs ? `<span class="tag">${a.segs} segments</span>` : ""}${a.iv ? `<span class="tag">${esc(a.iv.label)}</span>` : ""}${rankBadges(a)}</div>`;
+      <span class="tag">${typeOf(a)}</span>${a.gear ? `<span class="tag">${esc(a.gear)}</span>` : ""}${a.src === "strava" || a.src === "smashrun" ? `<span class="tag">${a.src === "strava" ? "Strava" : "Smashrun"} only</span>` : ""}${a.segs ? `<span class="tag">${a.segs} segments</span>` : ""}${a.iv ? `<span class="tag">${esc(a.iv.label)}</span>` : ""}${rankBadges(a)}</div>`;
   const movingNote = d && d.moving_time && Math.abs(d.moving_time - a.dur) > 60 ? `moving ${dur(d.moving_time)} by GPS` : "";
   const tiles = `<div class="tiles">${tile("Distance", distText(a.dist, a.sport))}${tile("Time", dur(a.dur), movingNote)}
       ${tile("Pace", `${pace(a.dur, a.dist, a.sport)} <span class="sub">${paceUnit(a.sport)}</span>`)}
@@ -317,7 +322,7 @@ function session(id, mode, arg) {
   if (detailReady) AFTER.push(() => sessionMap(d, hl), () => sessionCharts(d, a, hl));
   return nav + head + tiles + err
     + `<div class="g21">
-      <div class="card mapcard"><div class="hd"><h3>Route</h3><span class="sub">${a.track_from === "strava" ? "track from Strava · " : ""}${hl.length ? `<b style="color:var(--hl)">■</b> ${esc(hlText)} · <a href="#/activity/${encodeURIComponent(id)}">clear</a>` : a.glitches ? `${a.glitches} GPS glitch${a.glitches > 1 ? "es" : ""} ignored` : ""}</span></div>
+      <div class="card mapcard"><div class="hd"><h3>Route</h3><span class="sub">${a.track_from ? `track from ${a.track_from === "strava" ? "Strava" : "Smashrun"} · ` : ""}${hl.length ? `<b style="color:var(--hl)">■</b> ${esc(hlText)} · <a href="#/activity/${encodeURIComponent(id)}">clear</a>` : a.glitches ? `${a.glitches} GPS glitch${a.glitches > 1 ? "es" : ""} ignored` : ""}</span></div>
         <div class="map" id="smap">${detailReady ? "" : `<p class="busy" style="padding:12px">Loading…</p>`}</div></div>
       <div class="stack">${sessionRecords(a)}${detailReady && d.segments ? segmentsCard(d, a) : ""}${a.iv ? sessionIntervals(a, mode === "reps") : ""}</div></div>
     <div class="card mb"><div class="hd"><h3>Pace</h3><span class="sub">smoothed over 30 s · faster is higher</span></div><div class="chart" id="pacechart"></div></div>
@@ -615,6 +620,9 @@ function dataPage() {
       <dt>Strava</dt><dd>The archive from strava.com → Settings → My Account → Request Your Archive (folder or zip).
         Adds names and shoes, and fills what Health misses: routes without times, GPS lost mid-run, missing heart rate.
         <div style="margin-top:6px"><button data-act="importStrava" ${BUSY ? "disabled" : ""}>Import Strava Archive…</button></div></dd>
+      <dt>Nike Run Club</dt><dd>Through <a href="https://smashrun.com" target="_blank">Smashrun</a>: connect Nike there, then export all runs as TCX (folder or zip).
+        Gives the 2019–2021 Nike runs their route, times and heart rate, and your notes as names.
+        <div style="margin-top:6px"><button data-act="importSmashrun" ${BUSY ? "disabled" : ""}>Import Smashrun Export…</button></div></dd>
       <dt>Runtastic</dt><dd>adidas Running export folder (with Sport-sessions). <button data-act="importRuntastic" ${BUSY ? "disabled" : ""}>Import Runtastic Export…</button></dd></dl></div>
     <div class="card"><h2>Data folder</h2><dl>
       <dt>Folder</dt><dd>${esc(STATE.data_root)}</dd>

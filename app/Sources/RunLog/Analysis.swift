@@ -4,7 +4,7 @@ import Foundation
 /// position); everything here works from those.
 enum Analysis {
     /// Bump when results change, so cached results are recomputed.
-    static let version = 12
+    static let version = 15
 
     static let runDistances: [(key: String, m: Double)] = [
         ("400m", 400), ("800m", 800), ("1K", 1000), ("1600m", 1600), ("3K", 3000),
@@ -52,7 +52,7 @@ enum Analysis {
             }
             // 1 Hz tracks (Apple Watch) jitter by a few metres in a second: noise absorbed by the window checks,
             // not a jump to cut the run at. Sparser tracks (Runtastic) keep the strict rule.
-            let jitter = wdt <= 1.5 && dd <= glitchMin
+            let jitter = wdt <= 3 && dd <= glitchMin
             if dd > 0 && !jitter && (dt <= 0 || dd / dt > maxStepSpeed) { s.breaks.insert(i); dd = 0 }
             t += dt; d += dd
             s.t.append(t); s.d.append(d)
