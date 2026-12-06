@@ -4,7 +4,7 @@ import Foundation
 /// position); everything here works from those.
 enum Analysis {
     /// Bump when results change, so cached results are recomputed.
-    static let version = 9
+    static let version = 10
 
     static let runDistances: [(key: String, m: Double)] = [
         ("400m", 400), ("800m", 800), ("1K", 1000), ("1600m", 1600), ("3K", 3000),
@@ -136,22 +136,23 @@ enum Analysis {
     }
 
     /// Personal bests from the Watch's km splits, for a run whose GPS track covers clearly less than the Watch
-    /// measured (GPS lost, or no route): distances of 3K and up only, as the splits are 1 km steps. The stream
-    /// is linear inside each km.
+    /// measured (GPS lost, or no route). The stream is linear inside each km, so a distance under 1 km gets the
+    /// fastest km's pace: an upper bound, like a whole km split is an exact 1K.
     static func watchSplitEfforts(_ a: Activity, trackDistance: Double) -> [String: [Double]] {
         guard a.sport == "run", a.env == "outdoor", !a.manual, trackDistance < 0.9 * a.dist,
               let sp = watchSplits(a), sp.count >= 3 else { return [:] }
         var s = Stream(t: [0], d: [0])
         for x in sp { s.t.append(s.t.last! + x[1]); s.d.append(x[0]) }
-        return bestEfforts(s, distances: runDistances.filter { $0.m >= 3000 })
+        return bestEfforts(s)
     }
 
     /// Personal bests for a run known only by its totals (no timed track, no Watch splits; e.g. Nike Run Club):
-    /// a distance of at least 90 % of the run, at the run's average pace. Shorter distances stay unknown.
+    /// every distance up to the run's at its average pace — an upper bound, as the fastest stretch inside a run
+    /// is never slower than the run's average.
     static func wholeRunEfforts(_ a: Activity) -> [String: [Double]] {
         guard a.sport == "run", a.env == "outdoor", !a.manual, a.dist > 0, a.dur > 0 else { return [:] }
         var out: [String: [Double]] = [:]
-        for (key, D) in runDistances where D <= a.dist && D >= 0.9 * a.dist {
+        for (key, D) in runDistances where D <= a.dist {
             let t = a.dur * D / a.dist
             if D / t <= maxRunSpeed { out[key] = [(t * 10).rounded() / 10, 0, D] }
         }
