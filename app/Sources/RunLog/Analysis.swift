@@ -4,7 +4,7 @@ import Foundation
 /// position); everything here works from those.
 enum Analysis {
     /// Bump when results change, so cached results are recomputed.
-    static let version = 3
+    static let version = 6
 
     static let runDistances: [(key: String, m: Double)] = [
         ("400m", 400), ("800m", 800), ("1K", 1000), ("1600m", 1600), ("3K", 3000),
@@ -14,7 +14,9 @@ enum Analysis {
         ("50m", 50), ("100m", 100), ("200m", 200), ("400m", 400), ("800m", 800), ("1500m", 1500),
     ]
     static let maxRunSpeed = 7.0     // m/s over a whole best-effort window
-    static let maxStepSpeed = 6.5    // m/s between two GPS points; faster = glitch or vehicle
+    static let maxSwimSpeed = 2.0    // m/s (50 m in 25 s): faster means a miscounted length
+    static let maxStepSpeed = 6.5    // m/s between two GPS points; faster = glitch or vehicle…
+    static let glitchMin = 25.0      // …except a 1-second step shorter than this (m): 1 Hz jitter
     static let standardReps: [Double] = [100, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1200,
                                          1500, 1600, 2000, 2500, 3000, 4000, 5000]
 
@@ -48,7 +50,10 @@ enum Analysis {
             } else {
                 dt = max(0, wdt)
             }
-            if dd > 0 && (dt <= 0 || dd / dt > maxStepSpeed) { s.breaks.insert(i); dd = 0 }
+            // 1 Hz tracks (Apple Watch) jitter by a few metres in a second: noise absorbed by the window checks,
+            // not a jump to cut the run at. Sparser tracks (Runtastic) keep the strict rule.
+            let jitter = wdt <= 1.5 && dd <= glitchMin
+            if dd > 0 && !jitter && (dt <= 0 || dd / dt > maxStepSpeed) { s.breaks.insert(i); dd = 0 }
             t += dt; d += dd
             s.t.append(t); s.d.append(d)
         }
@@ -86,20 +91,67 @@ enum Analysis {
         return out
     }
 
-    /// Pool swims: best time over whole lengths: [key: [seconds, start_m, end_m]].
-    static func swimBestEfforts(lengths: [Double], pool: Double) -> [String: [Double]] {
+    /// Pool swims: best time over k consecutive lengths, timed from the start of the first length to the end of
+    /// the last (a rest in between counts): [key: [seconds, start_m, end_m]]. laps: [start_s, seconds, …].
+    static func swimBestEfforts(laps: [[Double]], pool: Double) -> [String: [Double]] {
         var out: [String: [Double]] = [:]
+        // older watchOS wrote lengths without durations: no times to trust
+        guard pool > 0, !laps.contains(where: { $0[1] <= 0 }) else { return out }
         for (key, D) in swimDistances {
-            let k = Int(D / pool)
-            guard k > 0, lengths.count >= k else { continue }
-            var sum = lengths[0..<k].reduce(0, +), best = sum, at = 0
-            for i in k..<lengths.count {
-                sum += lengths[i] - lengths[i - k]
-                if sum < best { best = sum; at = i - k + 1 }
+            let k = Int((D / pool).rounded())
+            guard k > 0, Double(k) * pool == D, laps.count >= k else { continue }
+            var best = Double.infinity, at = 0
+            for i in 0...(laps.count - k) {
+                let t = laps[i + k - 1][0] + laps[i + k - 1][1] - laps[i][0]
+                if t > 0 && t < best && D / t <= maxSwimSpeed { best = t; at = i }
             }
-            out[key] = [(best * 10).rounded() / 10, Double(at) * pool, Double(at + k) * pool]
+            if best.isFinite { out[key] = [(best * 10).rounded() / 10, Double(at) * pool, Double(at + k) * pool] }
         }
         return out
+    }
+
+    // MARK: Watch events
+
+    /// Seconds between two wall times (since t0) minus the pauses in between.
+    static func movingSeconds(_ a: Activity, _ from: Double, _ to: Double) -> Double {
+        var t = to - from
+        for p in a.pauses { t -= max(0, min(to, p[1]) - max(from, p[0])) }
+        return max(0, t)
+    }
+
+    /// The Watch's own km splits: the chain of Segment events (each starts where the previous ends) with one
+    /// segment per km. The Workout app also writes a mile chain, told apart by its count. [[end_m, seconds]].
+    static func watchSplits(_ a: Activity) -> [[Double]]? {
+        guard a.sport == "run", a.segments.count >= 2, a.dist > 0 else { return nil }
+        var chains: [[[Double]]] = []
+        for seg in a.segments {
+            if let i = chains.firstIndex(where: { abs($0.last![0] + $0.last![1] - seg[0]) < 3 }) { chains[i].append(seg) } else { chains.append([seg]) }
+        }
+        let want = Int((a.dist / 1000).rounded(.up))
+        guard let c = chains.filter({ abs($0.count - want) <= 1 }).max(by: { $0.count < $1.count }), c.count >= 2 else { return nil }
+        return c.enumerated().map { i, seg in
+            let end = i == c.count - 1 ? a.dist : min(a.dist, Double(i + 1) * 1000)
+            return [end.rounded(), (movingSeconds(a, seg[0], seg[0] + seg[1]) * 10).rounded() / 10]
+        }.filter { $0[1] > 0 }
+    }
+
+    /// The segments you marked on the Watch (double tap): from the start to the first marker, between markers,
+    /// and from the last to the end. [[start_m, end_m, seconds]]; distances from the GPS track.
+    static func userSegments(_ a: Activity, _ s: Stream) -> [[Double]]? {
+        guard !a.markers.isEmpty, a.hasTrack, let last = a.wall.last else { return nil }
+        func distAt(_ t: Double) -> Double {
+            var lo = 0, hi = a.wall.count - 1
+            if t <= a.wall[0] { return 0 }
+            if t >= last { return s.d[hi] }
+            while hi - lo > 1 { let m = (lo + hi) / 2; if a.wall[m] <= t { lo = m } else { hi = m } }
+            let f = (t - a.wall[lo]) / max(1e-9, a.wall[hi] - a.wall[lo])
+            return s.d[lo] + f * (s.d[hi] - s.d[lo])
+        }
+        let bounds = [0.0] + a.markers.filter { $0 > 0 && $0 < last } + [last]
+        let out = (0..<(bounds.count - 1)).map { i -> [Double] in
+            [distAt(bounds[i]).rounded(), distAt(bounds[i + 1]).rounded(), (movingSeconds(a, bounds[i], bounds[i + 1]) * 10).rounded() / 10]
+        }.filter { $0[2] >= 1 }
+        return out.count > 1 ? out : nil
     }
 
     // MARK: resampling and pace
@@ -216,7 +268,7 @@ enum Analysis {
         let contrast = median(fast) / median(slow)
         guard contrast >= minContrast, Double(fast.count) / Double(running.count) <= maxFastShare else { return nil }
 
-        let rows = reps.map { [D[$0.0].rounded(), D[$0.1].rounded(), Double($0.1 - $0.0)] }
+        let rows = reps.map { [D[$0.0].rounded(), D[min($0.1, n - 1)].rounded(), Double($0.1 - $0.0)] }
         var groups: [(med: Double, reps: [[Double]])] = []
         for r in rows.sorted(by: { ($0[1] - $0[0]) < ($1[1] - $1[0]) }) {
             let dist = r[1] - r[0]

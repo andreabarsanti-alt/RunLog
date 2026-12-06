@@ -1,0 +1,94 @@
+# RunLog — Data sources and export strategy
+
+Status: decided 6 December 2026. How sessions get into RunLog, from which app, and how to add new ones.
+
+## 1. The decision
+
+| | Source | Why |
+|---|---|---|
+| **Source of truth** | **Apple Health export** (iPhone) | It is the only place that keeps what the Apple Watch Workout app records: GPS at 1 s, pauses, the **km splits as the Watch made them**, the **segments you mark** (double tap), **every pool length** with stroke and SWOLF, heart rate. |
+| History before the Watch | Runtastic export (2018–2019) | Already imported; its runs have GPS. |
+| Not used as a source | Strava | Workouts reach Strava from Health without markers, lengths or strokes. Useful only to fill GPS gaps (see §5). |
+
+**New sessions:** export from Health again whenever you want them in RunLog (e.g. once a week or month)
+and import the zip. The import is a merge: what is already there is skipped, so the same export can be
+imported any number of times.
+
+## 2. How to export from the iPhone
+
+1. iPhone → **Health** → your picture (top right) → **Export All Health Data** → **Export**.
+   Takes a few minutes; keep the phone unlocked on that screen.
+2. Share sheet → **AirDrop** → this Mac (or Save to Files → iCloud Drive). It lands in **Downloads**.
+   On an Italian iPhone it is called **`dati esportati.zip`** (otherwise `export.zip`). ~260 MB zipped,
+   ~5 GB unzipped (Dec 2026).
+3. RunLog → **File › Import Apple Health Export…** (⌘I) → choose the zip. No need to unzip.
+   About 30 s. Each import is committed; press **Sync** to push.
+
+Command line (testing): `RunLog --data <folder> --import-health ~/Downloads/dati\ esportati.zip`.
+
+There is no way to get Health data from the Mac directly: Health has no Mac app and no iCloud download.
+
+## 3. What is in the export, and what RunLog takes
+
+| In the zip | RunLog uses |
+|---|---|
+| `apple_health_export/<export or dati esportati>.xml` (main file, ~3.8 GB, one element per line) | `Workout` elements of type Running and Swimming; `HeartRate` records |
+| `apple_health_export/workout-routes/route_*.gpx` | GPS route of each outdoor workout (1 point/s, elevation) |
+| `export_cda.xml`, `electrocardiograms/`, `clinical-records/` | nothing |
+
+Per workout:
+
+| Workout data | Becomes |
+|---|---|
+| `Pause`/`Resume`, `MotionPaused`/`MotionResumed` events | `pauses` (moving time, splits without pauses; GPS points while paused dropped) |
+| `Segment` events, two chains (one per km, one per mile) | **Watch km splits** on the session page (the km chain is told apart by its count) |
+| `Marker` events (your double taps) | **Your segments** (e.g. warm-up / tempo / cool-down) |
+| `Lap` events with stroke style and SWOLF (pool swims) | **Lengths** table, grouped into sets by rests > 5 s; swim personal bests 50 m–1500 m |
+| `HKLapLength` (25 m), `HKSwimmingLocationType` (1 pool, 2 open water) | pool length; open water counts toward total distance only |
+| `HKIndoorWorkout` | indoor run: total distance only |
+| `HKTimeZone` | local start time (the export writes every date in the phone's *current* offset) |
+| WorkoutStatistics distance / heart rate, `HKElevationAscended` | summary values (GPS distances are scaled to the Watch's total, within ±10 %) |
+
+Other workout types (hiking, walking, cycling, yoga, …) are counted and left out.
+
+Session id = start time in UTC (`20261127T071950Z`, source `health`): the export has no workout ids, and
+the start time is stable across exports.
+
+## 4. Duplicates
+
+- **Within the export:** two workouts of the same sport starting within 3 minutes are one session (e.g. a
+  Watch workout and the copy another app wrote back). The richer one is kept: route > lengths > Watch > events.
+- **Against other sources:** a Health workout starting within 3 minutes of a Runtastic session of the same
+  sport is skipped — Runtastic wrote its runs to Health too (as source "Running").
+
+## 5. Known gaps in the Health export (Dec 2026)
+
+| Period | Recorded with | In Health | Consequence |
+|---|---|---|---|
+| 2018 – Sep 2019 | Runtastic | summaries | covered by the Runtastic import (with GPS) |
+| 2019 – 2021 | **Nike Run Club** | **totals and heart rate only, no route** (318 runs) | count toward totals; no map, splits or personal bests |
+| 2022 | Strava (written back to Health) | **route without times** (68 runs: every point has the same time) | map and heatmap only (`untimed`); no paces or bests |
+| 2021 pool swims | older watchOS | lengths without durations | lengths listed; no swim personal bests |
+| 2022 → today | Apple Watch | everything | complete |
+
+To fill the 2019–2022 GPS gaps later: Strava's archive (strava.com → Settings → My Account → Download or
+Delete Your Account → **Request Your Archive**) holds the original files of everything that reached
+Strava. A Strava-archive importer would match these sessions by start time and add the route.
+
+## 6. Options considered for new sessions
+
+| Option | Effort per session | Detail | Verdict |
+|---|---|---|---|
+| **Health export, imported in RunLog** | a few taps + AirDrop | everything | **chosen** |
+| Strava API sync | none | no markers, lengths or strokes | rejected as source; maybe to fill gaps |
+| Own iPhone app reading HealthKit, pushing to the data repo | none, after setup | everything | later, if exporting gets tedious; needs full Xcode and a developer account (free: reinstall every 7 days; €99/year otherwise) |
+| Paid Health automation app (e.g. Health Auto Export) | none | depends on the app | not needed now |
+
+A web page alone cannot read Health: on iOS only an installed app can use HealthKit.
+
+## 7. Rules that hold for every source
+
+- Indoor and manual runs, and open-water swims, count toward total distance only.
+- Pool swims: personal bests on whole 25 m lengths, timed from the start of the first to the end of the last.
+- Personal bests can be excluded per distance or per session (`personal-bests.json`), e.g. a miscounted length.
+- Imported data is the truth for sessions; your decisions live apart, so a re-import never loses them.

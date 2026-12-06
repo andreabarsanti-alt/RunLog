@@ -13,6 +13,10 @@ struct Summary: Codable {
     var glitches: Int?
     var hasTrack: Bool
     var pool: Double?
+    var laps: Int?                       // pool swims: number of lengths
+    var swolf: Double?                   // pool swims: average SWOLF
+    var segs: Int?                       // runs: segments you marked on the Watch
+    var untimed: Bool?                   // route without times: map only
     var file: String                     // path relative to the data folder
 }
 
@@ -31,7 +35,7 @@ final class API: @unchecked Sendable {
     let webDir: URL?
     var onChange: (() -> Void)?
     /// Ask the user for a folder (runs on the main thread; set by the app). nil in the command line.
-    var chooseFolder: ((_ message: String, _ prompt: String, _ create: Bool) -> URL?)?
+    var chooseFolder: ((_ message: String, _ prompt: String, _ create: Bool, _ files: Bool) -> URL?)?
 
     private var cache: [String: IndexCache.Entry]?
     private let cacheLock = NSLock()
@@ -53,6 +57,7 @@ final class API: @unchecked Sendable {
         var s = Summary(id: a.id, src: a.src, sport: a.sport, env: a.env, manual: a.manual, start: a.start,
                         dist: a.dist, dur: a.dur, elev: a.elev, hr: a.hr, hasTrack: a.hasTrack, pool: a.pool, file: file)
         var track: [[Double]]?
+        if a.untimed { s.untimed = true; return IndexCache.Entry(stamp: "", summary: s, track: Analysis.heatTrack(a)) }
         if a.hasTrack {
             let st = Analysis.clean(a)
             if a.sport == "run" && a.env == "outdoor" && !a.manual {
@@ -62,9 +67,13 @@ final class API: @unchecked Sendable {
             if !st.breaks.isEmpty { s.glitches = st.breaks.count }
             track = Analysis.heatTrack(a)
         }
-        if a.sport == "swim", a.env == "pool", let l = a.lengths, let p = a.pool, !l.isEmpty {
-            s.be = Analysis.swimBestEfforts(lengths: l, pool: p)
+        if a.sport == "swim", a.env == "pool", !a.laps.isEmpty {
+            s.laps = a.laps.count
+            let sw = a.laps.map { $0.count > 3 ? $0[3] : 0 }.filter { $0 > 0 }
+            if !sw.isEmpty { s.swolf = (sw.reduce(0, +) / Double(sw.count) * 10).rounded() / 10 }
+            if let p = a.pool { s.be = Analysis.swimBestEfforts(laps: a.laps, pool: p) }
         }
+        if !a.markers.isEmpty { s.segs = a.markers.count + 1 }
         return IndexCache.Entry(stamp: "", summary: s, track: track)
     }
 
@@ -133,6 +142,10 @@ final class API: @unchecked Sendable {
         var summary: Summary
         var points: [[Double?]]       // [dist_m, moving_s, lat, lon, pace_s_per_km, ele, hr]
         var splits: [[Double]]        // [end_m, seconds]
+        var splitsFrom: String        // "watch" (the Workout app's own km splits) or "gps"
+        var segments: [[Double]]?     // segments you marked: [start_m, end_m, seconds]
+        var laps: [[Double]]?         // pool lengths: [start_s, seconds, stroke, swolf]
+        var hr: [[Double]]?           // heart rate without a track: [seconds since start, bpm]
         var movingTime: Double?
         var hrSeries: Bool
     }
@@ -140,10 +153,20 @@ final class API: @unchecked Sendable {
     func detail(_ id: String) throws -> Detail {
         guard let e = entry(id) else { throw AppError("No activity \(id)") }
         let a = try Store.load(root.appendingPathComponent(e.summary.file))
-        guard a.hasTrack else { return Detail(summary: e.summary, points: [], splits: [], movingTime: nil, hrSeries: !a.hrT.isEmpty) }
+        let watch = Analysis.watchSplits(a)
+        var d = Detail(summary: e.summary, points: [], splits: watch ?? [], splitsFrom: watch == nil ? "gps" : "watch",
+                       laps: a.laps.isEmpty ? nil : a.laps, movingTime: nil, hrSeries: !a.hrT.isEmpty)
+        guard a.hasTrack else {
+            if !a.hrT.isEmpty { d.hr = a.hrT.indices.map { [a.hrT[$0], a.hrV[$0]] } }
+            return d
+        }
         let st = Analysis.clean(a)
-        return Detail(summary: e.summary, points: Analysis.points(a, st), splits: Analysis.splits(st),
-                      movingTime: st.t.last, hrSeries: !a.hrT.isEmpty)
+        d.points = Analysis.points(a, st)
+        if a.untimed { d.points = d.points.map { var p = $0; p[1] = nil; p[4] = nil; return p }; return d }
+        if watch == nil, a.sport == "run" { d.splits = Analysis.splits(st) }
+        d.segments = Analysis.userSegments(a, st)
+        d.movingTime = st.t.last
+        return d
     }
 
     func tracks() -> [String: [[Double]]] {
@@ -177,7 +200,36 @@ final class API: @unchecked Sendable {
         git.commit("Restore \(label(activity)) to \(distance == "all" ? "personal bests" : distance + " personal bests")")
     }
 
-    struct ImportResult: Encodable { var source: String; var folder: String; var merge: Store.MergeResult; var skipped: [String: Int]; var committed: Bool }
+    struct ImportResult: Encodable {
+        var source: String; var folder: String; var merge: Store.MergeResult; var skipped: [String: Int]; var committed: Bool
+        var duplicates: Int = 0       // the same session already there from another source, or twice in the export
+    }
+
+    /// Local start ("2019-09-26T07:51:00") as seconds, for comparing starts across sources.
+    static func localSeconds(_ s: String) -> Double? {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return f.date(from: String(s.prefix(19)))?.timeIntervalSince1970
+    }
+
+    func importHealth(_ url: URL, progress: ((String) -> Void)? = nil) throws -> ImportResult {
+        let r = try AppleHealth.load(url, progress: progress)
+        let l = DataLock.of(root); l.lock(); defer { l.unlock() }
+        // A session already there from another source (Runtastic wrote its runs to Health too): keep that one.
+        var others: [String: [Double]] = [:]
+        for e in entries() where e.summary.src != "health" {
+            if let t = Self.localSeconds(e.summary.start) { others[e.summary.sport, default: []].append(t) }
+        }
+        let fresh = r.acts.filter { a in
+            guard let t = Self.localSeconds(a.start) else { return true }
+            return !(others[a.sport] ?? []).contains { abs($0 - t) < 180 }
+        }
+        let m = try store.merge(fresh)
+        let made = git.commit("Import Apple Health export \(url.lastPathComponent): \(m.new) new, \(m.updated) updated")
+        invalidate()
+        return ImportResult(source: "health", folder: url.path, merge: m, skipped: r.skipped, committed: made,
+                            duplicates: r.duplicates + r.acts.count - fresh.count)
+    }
 
     func importRuntastic(_ folder: URL) throws -> ImportResult {
         let (acts, skipped) = try Runtastic.load(folder)
@@ -246,15 +298,22 @@ final class API: @unchecked Sendable {
             return try j(["report": report])
         case ("POST", "import", 2) where r[1] == "runtastic":
             var folder = (body["path"] as? String).map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-            if folder == nil { folder = chooseFolder?("Choose the Runtastic export folder (it contains Sport-sessions)", "Import", false) }
+            if folder == nil { folder = chooseFolder?("Choose the Runtastic export folder (it contains Sport-sessions)", "Import", false, false) }
             guard let f = folder else { return try j(["cancelled": true]) }
             let res = try importRuntastic(f)
+            onChange?()
+            return try j(res)
+        case ("POST", "import", 2) where r[1] == "health":
+            var file = (body["path"] as? String).map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            if file == nil { file = chooseFolder?("Choose the Apple Health export: the zip from the Health app (export.zip), or its unzipped folder", "Import", false, true) }
+            guard let f = file else { return try j(["cancelled": true]) }
+            let res = try importHealth(f)
             onChange?()
             return try j(res)
         case ("POST", "export", 1):
             var dir = (body["path"] as? String).map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             if dir == nil {
-                dir = chooseFolder?("Choose where to put the RunLog export (a folder named RunLog export is made there)", "Export Here", true)?
+                dir = chooseFolder?("Choose where to put the RunLog export (a folder named RunLog export is made there)", "Export Here", true, false)?
                     .appendingPathComponent("RunLog export")
             }
             guard let d = dir else { return try j(["cancelled": true]) }

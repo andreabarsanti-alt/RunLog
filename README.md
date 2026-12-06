@@ -5,7 +5,8 @@ rate; personal bests at 400 m … marathon with the full ranking; interval sessi
 a heatmap of every route; totals and year-by-year statistics. Built like Backup Manager: an AppKit
 window with a WebKit page, the data as text in git.
 
-Design: [docs/DESIGN.md](docs/DESIGN.md).
+Design: [docs/DESIGN.md](docs/DESIGN.md). Where the data comes from and how to add new sessions:
+[docs/DATA-SOURCES.md](docs/DATA-SOURCES.md) (Apple Health export → File › Import Apple Health Export…).
 
 ## What it shows
 
@@ -13,7 +14,7 @@ Design: [docs/DESIGN.md](docs/DESIGN.md).
 |---|---|
 | **Overview** | Total distance (outdoor/indoor), count, time, longest; current personal bests; year over year; distance by month; recent sessions |
 | **Activities** | Every session, sortable, filtered by period and type (outdoor, indoor/manual, intervals, top 3); badges for top-3 places |
-| **Session** | Route map, pace / heart rate / elevation charts linked to the map, km splits, interval reps, this session's place at each distance; prev/next with ← → |
+| **Session** | Route map, pace / heart rate / elevation charts linked to the map, km splits (the Watch's own), the segments you marked on the Watch, interval reps, this session's place at each distance; pool swims: every length with stroke and SWOLF, in sets; prev/next with ← → |
 | **Personal bests** | Per distance: top 15 (one per session), progression chart, best each year, excluded sessions with Restore |
 | **Intervals** | Detected sessions grouped by kind (e.g. 3 × 1 km), rep paces and recovery, best average |
 | **Heatmap** | Every GPS route of the period; brighter = run more often |
@@ -25,8 +26,7 @@ Clicking a personal best opens that session with the stretch highlighted on the 
 personal bests, e.g. after a GPS error; you can note why, and Restore it later.
 
 **Runs | Swims** switches every tab. Rules: indoor and manual runs, and sea swims, count toward the
-total distance only; pool swims use whole 25 m lengths for their personal bests (swims arrive with the
-Apple Health importer).
+total distance only; pool swims use whole 25 m lengths for their personal bests.
 
 ## Data and sync
 
@@ -36,7 +36,7 @@ Code is here (`main`). Data is the `runlog` branch of the private
 
 | Path (data folder) | What it is |
 |---|---|
-| `activities/<year>/<date>_<time>_<source>_<id>.json` | One session: header, then one GPS sample per line `[s since t0, moving s, m, lat, lon, ele]`, heart-rate samples |
+| `activities/<year>/<date>_<time>_<source>_<id>.json` | One session: header (with Watch events: pauses, markers, segments), one GPS sample per line `[s since t0, moving s, m, lat, lon, ele]`, pool lengths `[start s, s, stroke, SWOLF]`, heart-rate samples |
 | `personal-bests.json` | Your exclusions (session, distance or `all`, date, reason) |
 | `cache/` | Analysis results per file, rebuilt when a file changes (not in git) |
 
@@ -61,7 +61,7 @@ Apple silicon (arm64), macOS 13+, no dependencies. Leaflet 1.9.4 (BSD-2) is vend
 
 | Path | What it is |
 |---|---|
-| `app/Sources/RunLog/` | Swift: `main.swift` (window, bridge, menus, command line), `API.swift` (requests, analysis cache, export), `Analysis.swift`, `Store.swift`, `Runtastic.swift`, `Git.swift` |
+| `app/Sources/RunLog/` | Swift: `main.swift` (window, bridge, menus, command line), `API.swift` (requests, analysis cache, export), `Analysis.swift`, `Store.swift`, `AppleHealth.swift`, `Runtastic.swift`, `Git.swift` |
 | `visualizer/` | The page: `index.html`, `app.js`, `data.js` (empty; filled in an export), `vendor/leaflet` |
 | `scripts/build-app.sh` | Builds `build/RunLog.app` and a zip |
 | `scripts/make-icon.swift` | Draws `app/AppIcon.icns` |
@@ -70,6 +70,7 @@ Apple silicon (arm64), macOS 13+, no dependencies. Leaflet 1.9.4 (BSD-2) is vend
 
 ```sh
 B=build/RunLog.app/Contents/MacOS/RunLog
+$B --data <folder> --import-health <export.zip>         # import and commit
 $B --data <folder> --import-runtastic <export folder>   # import and commit
 $B --data <folder> --api /api/activities                # what the page receives
 $B --data <folder> --api /api/records/exclude --post '{"activity":"…","distance":"5K"}'

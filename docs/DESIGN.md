@@ -29,12 +29,12 @@ RunLog.app
         ▼
   API.swift ──► Store.swift ──► activities/*.json, personal-bests.json (text, git)
      │     ├──► Analysis.swift (clean stream, personal bests, intervals, splits, tracks) → cache/index.json
-     │     ├──► Runtastic.swift (importer; Apple Health next)
+     │     ├──► AppleHealth.swift, Runtastic.swift (importers; see DATA-SOURCES.md)
      │     └──► Git.swift (commit after each change; Sync = commit, pull --rebase, push; DataLock)
 ```
 
 Requests: `GET /api/state | activities | tracks | activity/<id> | records`;
-`POST /api/records/exclude | records/restore | sync | import/runtastic | export`.
+`POST /api/records/exclude | records/restore | sync | import/health | import/runtastic | export`.
 
 ## 4. Analysis
 
@@ -43,10 +43,15 @@ Requests: `GET /api/state | activities | tracks | activity/<id> | records`;
 - **Intervals**: pace smoothed over ±8 s → Otsu split of running speeds (walk breaks excluded) → fast blocks
   ≥ 40 s → accepted with ≥ 3 reps of similar length (±15 %), reps ≥ 20 % faster than the jog, ≤ 55 % of the run
   fast. Labels snap to standard rep lengths (400 m, 1 km, …).
-- **Splits**: per km on the cleaned stream. **Pace chart**: ±15 s smoothing.
+- **Splits**: the Watch's own km chain of Segment events when there is one (moving time, pauses left out);
+  otherwise per km on the cleaned stream. **Pace chart**: ±15 s smoothing.
+- **Your segments**: Marker events (double tap on the Watch) cut the run; distances from the track.
+- **Glitches**: a step faster than 6.5 m/s is dropped and breaks windows — except 1-second steps under 25 m
+  (1 Hz jitter on Watch tracks).
+- **Swims**: personal bests over k whole lengths, start of the first to end of the last; none when lengths
+  lack durations (old watchOS); windows faster than 2 m/s rejected (miscounted length).
 
 ## 5. Next
 
-- Apple Health importer: `export.zip` → runs (routes from `workout-routes/*.gpx`) and swims (laps / per-length
-  `DistanceSwimming` samples, pool length metadata, open-water flag).
+- Strava-archive importer to add routes to the 2019–2022 runs that Health has without GPS (DATA-SOURCES.md §5).
 - Optional: release script and update check like Backup Manager.
