@@ -1,0 +1,175 @@
+import Foundation
+
+/// One run or swim as stored: header fields plus its raw samples.
+struct Activity {
+    var id = "", src = "", sport = "run", env = "outdoor", manual = false, start = ""
+    var dist = 0.0, dur = 0.0
+    var elev: Double?
+    var hr: [Int]?                     // [average, max]
+    var t0 = 0.0                       // epoch seconds of the first sample
+    // GPS samples (same length): wall seconds since t0, device moving seconds, distance m, position, elevation
+    var wall: [Double] = [], moving: [Double?] = [], d: [Double] = [], lat: [Double] = [], lon: [Double] = [], ele: [Double?] = []
+    // heart rate: seconds since t0, bpm
+    var hrT: [Double] = [], hrV: [Double] = []
+    // pool swims: duration of each length in seconds (consecutive), pool length in metres
+    var lengths: [Double]?
+    var pool: Double?
+
+    var hasTrack: Bool { wall.count > 1 }
+}
+
+/// Activities on disk: one JSON file per activity under <data>/activities/<year>/, one sample per line so
+/// git diffs stay small. The file name holds the natural key (source + source id): importing the same export
+/// twice finds every activity already there.
+///
+///     {
+///      "id": "...", "src": "runtastic", "sport": "run", "env": "outdoor", "manual": false,
+///      "start": "2018-04-22T09:21:15", "dist": 4958, "dur": 2011, "elev": 11, "hr": [150,171],
+///      "t0": 1524381676.711,
+///      "samples": [
+///       [wall_s_since_t0, moving_s|null, dist_m, lat, lon, ele?],
+///       ...
+///      ],
+///      "hr_samples": [[s_since_t0, bpm], ...]
+///     }
+struct Store {
+    let root: URL
+    var activitiesDir: URL { root.appendingPathComponent("activities") }
+
+    static func safe(_ s: String) -> String {
+        String(s.map { $0.isLetter || $0.isNumber || "._-".contains($0) ? $0 : "-" })
+    }
+
+    func url(for a: Activity) -> URL {
+        let date = String(a.start.prefix(10))
+        let time = a.start.dropFirst(11).replacingOccurrences(of: ":", with: "").prefix(6)
+        return activitiesDir.appendingPathComponent(String(a.start.prefix(4)))
+            .appendingPathComponent("\(date)_\(time)_\(Self.safe(a.src))_\(Self.safe(a.id)).json")
+    }
+
+    /// '<src>_<id>' from a file name.
+    static func key(_ url: URL) -> String {
+        let parts = url.deletingPathExtension().lastPathComponent.split(separator: "_", maxSplits: 2)
+        return parts.count == 3 ? String(parts[2]) : url.lastPathComponent
+    }
+
+    func files() -> [URL] {
+        let fm = FileManager.default
+        let years = ((try? fm.contentsOfDirectory(at: activitiesDir, includingPropertiesForKeys: nil)) ?? [])
+        return years.flatMap { y in
+            ((try? fm.contentsOfDirectory(at: y, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
+        }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    // MARK: text format
+
+    static func dumps(_ a: Activity) -> String {
+        func s(_ v: String) -> String { String(decoding: try! JSONSerialization.data(withJSONObject: [v], options: [.withoutEscapingSlashes]), as: UTF8.self).dropFirst().dropLast().description }
+        var head: [(String, String)] = [
+            ("id", s(a.id)), ("src", s(a.src)), ("sport", s(a.sport)), ("env", s(a.env)),
+            ("manual", a.manual ? "true" : "false"), ("start", s(a.start)),
+            ("dist", num(a.dist.rounded(), 0)), ("dur", num(a.dur.rounded(), 0)),
+        ]
+        if let e = a.elev { head.append(("elev", num(e, 1))) }
+        if let h = a.hr { head.append(("hr", "[" + h.map(String.init).joined(separator: ",") + "]")) }
+        if let p = a.pool { head.append(("pool", num(p, 1))) }
+        if let l = a.lengths { head.append(("lengths", "[" + l.map { num($0, 2) }.joined(separator: ",") + "]")) }
+        var blocks = head.map { " \(s($0.0)): \($0.1)" }
+        if a.hasTrack {
+            blocks.append(" \"t0\": \(num(a.t0, 3))")
+            let hasEle = a.ele.contains { $0 != nil }
+            var rows: [String] = []
+            rows.reserveCapacity(a.wall.count)
+            for i in a.wall.indices {
+                var r = "[\(num(a.wall[i], 3)),\(a.moving[i].map { num($0, 3) } ?? "null"),\(num(a.d[i], 2)),\(num(a.lat[i], 6)),\(num(a.lon[i], 6))"
+                if hasEle { r += "," + (a.ele[i].map { num($0, 1) } ?? "null") }
+                rows.append("  " + r + "]")
+            }
+            blocks.append(" \"samples\": [\n" + rows.joined(separator: ",\n") + "\n ]")
+        }
+        if !a.hrT.isEmpty {
+            let rows = a.hrT.indices.map { "  [\(num(a.hrT[$0], 1)),\(num(a.hrV[$0], 0))]" }
+            blocks.append(" \"hr_samples\": [\n" + rows.joined(separator: ",\n") + "\n ]")
+        }
+        return "{\n" + blocks.joined(separator: ",\n") + "\n}\n"
+    }
+
+    static func load(_ url: URL) throws -> Activity {
+        guard let o = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else {
+            throw AppError("Not an activity: \(url.lastPathComponent)")
+        }
+        func dbl(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+        var a = Activity()
+        a.id = o["id"] as? String ?? ""
+        a.src = o["src"] as? String ?? ""
+        a.sport = o["sport"] as? String ?? "run"
+        a.env = o["env"] as? String ?? "outdoor"
+        a.manual = o["manual"] as? Bool ?? false
+        a.start = o["start"] as? String ?? ""
+        a.dist = dbl(o["dist"]) ?? 0
+        a.dur = dbl(o["dur"]) ?? 0
+        a.elev = dbl(o["elev"])
+        a.hr = (o["hr"] as? [NSNumber])?.map(\.intValue)
+        a.pool = dbl(o["pool"])
+        a.lengths = (o["lengths"] as? [NSNumber])?.map(\.doubleValue)
+        a.t0 = dbl(o["t0"]) ?? 0
+        if let rows = o["samples"] as? [[Any]] {
+            for r in rows where r.count >= 5 {
+                a.wall.append(dbl(r[0]) ?? 0); a.moving.append(dbl(r[1])); a.d.append(dbl(r[2]) ?? 0)
+                a.lat.append(dbl(r[3]) ?? 0); a.lon.append(dbl(r[4]) ?? 0); a.ele.append(r.count > 5 ? dbl(r[5]) : nil)
+            }
+        }
+        if let rows = o["hr_samples"] as? [[NSNumber]] {
+            for r in rows where r.count >= 2 { a.hrT.append(r[0].doubleValue); a.hrV.append(r[1].doubleValue) }
+        }
+        return a
+    }
+
+    // MARK: import
+
+    struct MergeResult: Encodable { var new = 0, updated = 0, same = 0 }
+
+    /// Write imported activities. New key: written. Same key and same text: untouched. Same key, other text
+    /// (a re-export, or a better importer): replaced; activities hold no edits of yours (those live in
+    /// personal-bests.json), so the import is the truth. Idempotent.
+    func merge(_ acts: [Activity]) throws -> MergeResult {
+        var existing: [String: URL] = [:]
+        for f in files() { existing[Self.key(f)] = f }
+        var r = MergeResult()
+        for a in acts {
+            let url = url(for: a)
+            let text = Self.dumps(a)
+            let old = existing[Self.key(url)]
+            if let old, old == url, (try? String(contentsOf: old, encoding: .utf8)) == text { r.same += 1; continue }
+            if let old, old != url { try? FileManager.default.removeItem(at: old) }
+            if old == nil { r.new += 1 } else { r.updated += 1 }
+            try writeAtomically(text, to: url)
+        }
+        return r
+    }
+}
+
+/// Personal-best exclusions: your decisions, kept in personal-bests.json (in git, synced).
+struct Exclusion: Codable, Hashable {
+    var activity: String
+    var distance: String        // a distance key such as "5K", or "all" for every distance
+    var date: String
+    var note: String?
+}
+
+struct Records: Codable {
+    var excluded: [Exclusion] = []
+
+    static func url(_ root: URL) -> URL { root.appendingPathComponent("personal-bests.json") }
+
+    static func load(_ root: URL) -> Records {
+        guard let d = try? Data(contentsOf: url(root)), let r = try? JSON.decoder.decode(Records.self, from: d) else { return Records() }
+        return r
+    }
+
+    func save(_ root: URL) throws {
+        var r = self
+        r.excluded.sort { ($0.activity, $0.distance) < ($1.activity, $1.distance) }
+        try writeAtomically(try JSON.string(r, pretty: true) + "\n", to: Self.url(root))
+    }
+}

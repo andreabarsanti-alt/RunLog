@@ -1,50 +1,80 @@
 # RunLog
 
-A local, Strava-like view of my runs and swims. Exports are imported into a
-git-tracked data folder; a build writes one static page (`site/index.html`, data
-embedded) that opens from disk on the Mac or a phone. Python 3, no dependencies.
+A small macOS app that keeps my runs and swims: every session with its route, pace, splits and heart
+rate; personal bests at 400 m … marathon with the full ranking; interval sessions found automatically;
+a heatmap of every route; totals and year-by-year statistics. Built like Backup Manager: an AppKit
+window with a WebKit page, the data as text in git.
 
-    python3 runlog.py import --runtastic ~/Desktop/export-20261203-000   # merge + commit
-    python3 runlog.py build --open                                      # write and open the page
-    python3 runlog.py status [--fetch]                                  # unsaved / to push / to pull
-    python3 runlog.py sync                                              # commit, pull --rebase, push
+Design: [docs/DESIGN.md](docs/DESIGN.md).
+
+## What it shows
+
+| Tab | |
+|---|---|
+| **Overview** | Total distance (outdoor/indoor), count, time, longest; current personal bests; year over year; distance by month; recent sessions |
+| **Activities** | Every session, sortable, filtered by period and type (outdoor, indoor/manual, intervals, top 3); badges for top-3 places |
+| **Session** | Route map, pace / heart rate / elevation charts linked to the map, km splits, interval reps, this session's place at each distance; prev/next with ← → |
+| **Personal bests** | Per distance: top 15 (one per session), progression chart, best each year, excluded sessions with Restore |
+| **Intervals** | Detected sessions grouped by kind (e.g. 3 × 1 km), rep paces and recovery, best average |
+| **Heatmap** | Every GPS route of the period; brighter = run more often |
+| **Years** | Totals by year, cumulative distance, km by month, personal bests by year |
+| **Data** | Import, data folder and git status, Sync, export for phone |
+
+Clicking a personal best opens that session with the stretch highlighted on the map and the charts.
+**Exclude** (on a personal-best row, or on a session for one or all distances) leaves a session out of the
+personal bests, e.g. after a GPS error; you can note why, and Restore it later.
+
+**Runs | Swims** switches every tab. Rules: indoor and manual runs, and sea swims, count toward the
+total distance only; pool swims use whole 25 m lengths for their personal bests (swims arrive with the
+Apple Health importer).
 
 ## Data and sync
-Code is here (`main`); data is the `runlog` branch of the private
-[AppData](https://github.com/andreabarsanti-alt/AppData) repository, checked out at
-`~/RunLogData` (not under Desktop/Documents: iCloud and git do not mix).
 
-- `activities/<year>/<date>_<time>_<source>_<id>.json`: one text file per activity with
-  its GPS samples, one per line. The name holds the natural key (source + id), so an
-  import is a merge: new activities are added, identical ones skipped, changed ones replaced.
-- Every command commits locally (no network). `sync` commits, pulls with rebase, pushes;
-  if the pull fails it aborts the rebase and reports that nothing changed locally.
-  Conflicts are never resolved automatically.
-- One command at a time on the data (`.git/runlog.lock`).
-- On a new Mac: `runlog.py clone` (AppData, branch `runlog`, single branch) or
-  `runlog.py use <folder>`. The choice is kept in `~/.config/runlog.json`;
-  `$RUNLOG_DATA` overrides it.
+Code is here (`main`). Data is the `runlog` branch of the private
+[AppData](https://github.com/andreabarsanti-alt/AppData) repository, checked out at `~/RunLogData`
+(not under Desktop/Documents: those are in iCloud here, and iCloud and git damage each other).
 
-## Sources
-- **Runtastic / adidas Running** export folder (`runlog/runtastic.py`): prototype data, 2018–2019.
-- **Apple Health** `export.zip` (planned): runs and pool/sea swims. Apple offers no
-  Mac or web API, so data comes from Health on the iPhone → profile → Export All Health Data.
+| Path (data folder) | What it is |
+|---|---|
+| `activities/<year>/<date>_<time>_<source>_<id>.json` | One session: header, then one GPS sample per line `[s since t0, moving s, m, lat, lon, ele]`, heart-rate samples |
+| `personal-bests.json` | Your exclusions (session, distance or `all`, date, reason) |
+| `cache/` | Analysis results per file, rebuilt when a file changes (not in git) |
 
-## What counts where
-| | Total km | Best efforts | Intervals | Heatmap |
-|---|---|---|---|---|
-| Outdoor GPS run | ✓ | ✓ | ✓ | ✓ |
-| Indoor / manual run | ✓ | | | |
-| Pool swim (25 m lengths) | ✓ | ✓ (whole lengths) | ✓ | |
-| Sea swim | ✓ | | | |
+- Every change (import, exclusion) is committed at once, locally. **Sync** commits, pulls with rebase and
+  pushes; if the pull fails it aborts and nothing changes locally. Conflicts are never resolved for you.
+- Imports are merges keyed on source + session id: importing the same export again changes nothing.
+- First launch without `~/RunLogData`: **Clone from GitHub…** (AppData, branch `runlog`) or **Choose Folder…**.
 
-## Analysis (`runlog/analysis.py`, source-independent)
-- `clean_stream`: wall-clock time minus real pauses; steps faster than 6.5 m/s are
-  glitches (GPS jumps, a bike/car stretch) and no best effort may span one.
-- `best_efforts`: fastest exact-distance window anywhere in a run (400 m … marathon).
-- `detect_intervals`: smoothed pace → Otsu fast/slow split on running speeds
-  (walk breaks excluded) → reps grouped by length (±15 %), snapped to standard
-  distances; needs ≥ 3 similar reps, reps ≥ 20 % faster than the jog, and at most
-  55 % of the run fast.
+## Build
 
-`site/` holds personal GPS data and is not committed: keep it out of public places.
+Needs the Xcode Command Line Tools (`xcode-select --install`).
+
+```sh
+scripts/build-app.sh
+open build/RunLog.app
+```
+
+Apple silicon (arm64), macOS 13+, no dependencies. Leaflet 1.9.4 (BSD-2) is vendored in
+`visualizer/vendor/`; map tiles come from OpenStreetMap, so maps need the internet.
+
+## Repository layout
+
+| Path | What it is |
+|---|---|
+| `app/Sources/RunLog/` | Swift: `main.swift` (window, bridge, menus, command line), `API.swift` (requests, analysis cache, export), `Analysis.swift`, `Store.swift`, `Runtastic.swift`, `Git.swift` |
+| `visualizer/` | The page: `index.html`, `app.js`, `data.js` (empty; filled in an export), `vendor/leaflet` |
+| `scripts/build-app.sh` | Builds `build/RunLog.app` and a zip |
+| `scripts/make-icon.swift` | Draws `app/AppIcon.icns` |
+
+## Command line (testing)
+
+```sh
+B=build/RunLog.app/Contents/MacOS/RunLog
+$B --data <folder> --import-runtastic <export folder>   # import and commit
+$B --data <folder> --api /api/activities                # what the page receives
+$B --data <folder> --api /api/records/exclude --post '{"activity":"…","distance":"5K"}'
+$B --data <folder> --export <folder>                    # the read-only page for a phone
+RL_SNAPSHOT=/tmp/x.png $B --data <folder> --route '#/records'   # picture of a view, then quit
+```
+
+Test on a copy (`git clone ~/RunLogData <scratch>`), never on the real folder.
