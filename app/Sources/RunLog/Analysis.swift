@@ -4,7 +4,7 @@ import Foundation
 /// position); everything here works from those.
 enum Analysis {
     /// Bump when results change, so cached results are recomputed.
-    static let version = 6
+    static let version = 7
 
     static let runDistances: [(key: String, m: Double)] = [
         ("400m", 400), ("800m", 800), ("1K", 1000), ("1600m", 1600), ("3K", 3000),
@@ -133,6 +133,17 @@ enum Analysis {
             let end = i == c.count - 1 ? a.dist : min(a.dist, Double(i + 1) * 1000)
             return [end.rounded(), (movingSeconds(a, seg[0], seg[0] + seg[1]) * 10).rounded() / 10]
         }.filter { $0[1] > 0 }
+    }
+
+    /// Personal bests from the Watch's km splits, for a run whose GPS track covers clearly less than the Watch
+    /// measured (GPS lost, or no route): distances of 3K and up only, as the splits are 1 km steps. The stream
+    /// is linear inside each km.
+    static func watchSplitEfforts(_ a: Activity, trackDistance: Double) -> [String: [Double]] {
+        guard a.sport == "run", a.env == "outdoor", !a.manual, trackDistance < 0.9 * a.dist,
+              let sp = watchSplits(a), sp.count >= 3 else { return [:] }
+        var s = Stream(t: [0], d: [0])
+        for x in sp { s.t.append(s.t.last! + x[1]); s.d.append(x[0]) }
+        return bestEfforts(s, distances: runDistances.filter { $0.m >= 3000 })
     }
 
     /// The segments you marked on the Watch (double tap): from the start to the first marker, between markers,

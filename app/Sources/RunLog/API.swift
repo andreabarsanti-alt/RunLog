@@ -9,6 +9,7 @@ struct Summary: Codable {
     var elev: Double?
     var hr: [Int]?
     var be: [String: [Double]]?          // best time per distance: [seconds, start_m, end_m]
+    var beWatch: [String]?               // distances in `be` that come from the Watch's km splits (GPS lost)
     var iv: Analysis.Intervals?
     var glitches: Int?
     var hasTrack: Bool
@@ -54,6 +55,19 @@ final class API: @unchecked Sendable {
     func invalidate() { cacheLock.lock(); cache = nil; cacheLock.unlock() }
 
     static func summarize(_ a: Activity, file: String) -> IndexCache.Entry {
+        var e = summarizeTrack(a, file: file)
+        // GPS lost for part of the run (or no route): the longer distances from the Watch's own km splits
+        let st = a.hasTrack && !a.untimed ? Analysis.clean(a) : nil
+        let w = Analysis.watchSplitEfforts(a, trackDistance: st?.d.last ?? 0)
+        for (k, v) in w.sorted(by: { $0.key < $1.key }) where e.summary.be?[k] == nil {
+            e.summary.be = e.summary.be ?? [:]
+            e.summary.be![k] = v
+            e.summary.beWatch = (e.summary.beWatch ?? []) + [k]
+        }
+        return e
+    }
+
+    private static func summarizeTrack(_ a: Activity, file: String) -> IndexCache.Entry {
         var s = Summary(id: a.id, src: a.src, sport: a.sport, env: a.env, manual: a.manual, start: a.start,
                         dist: a.dist, dur: a.dur, elev: a.elev, hr: a.hr, hasTrack: a.hasTrack, pool: a.pool, file: file)
         var track: [[Double]]?

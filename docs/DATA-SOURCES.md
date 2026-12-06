@@ -69,7 +69,7 @@ the start time is stable across exports.
 | 2019 – 2021 | **Nike Run Club** | **totals and heart rate only, no route** (318 runs) | count toward totals; no map, splits or personal bests |
 | 2022 | Strava (written back to Health) | **route without times** (68 runs: every point has the same time) | map and heatmap only (`untimed`); no paces or bests |
 | 2021 pool swims | older watchOS | lengths without durations | lengths listed; no swim personal bests |
-| 2022 → today | Apple Watch | everything | complete |
+| 2022 → today | Apple Watch | everything | complete; when the GPS failed mid-run (e.g. 24 Nov 2024 marathon), bests of 3K and up come from the Watch's km splits |
 
 To fill the 2019–2022 GPS gaps later: Strava's archive (strava.com → Settings → My Account → Download or
 Delete Your Account → **Request Your Archive**) holds the original files of everything that reached
