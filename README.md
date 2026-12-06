@@ -85,8 +85,13 @@ Test on a copy (`git clone ~/RunLogData <scratch>`), never on the real folder.
 ## Releases and updates
 
 `scripts/release.sh 1.1.0 "notes"` sets the version, builds, tags `v1.1.0` (the tag message is the release
-note), pushes and publishes a GitHub release with `RunLog.zip`. At launch (and from **RunLog → Check for
-Updates…**) the app lists this repository's release tags with `git ls-remote`, signed in through the Mac's
-keychain like Sync (the repository is private). When a newer version exists the page shows a banner with
-**Download**, which opens the release page in your browser (signed in to GitHub there). Replace the app in
-Applications with the downloaded one.
+note), pushes and publishes a GitHub release with `RunLog.zip`. At launch (and from **RunLog → Check for Updates…**) the app asks GitHub for the latest release (public
+repository, no sign-in). When a newer version exists it shows a banner with **Download & Install**: the app
+downloads `RunLog.zip`, replaces itself in /Applications (asking for an administrator password only when the
+installed copy belongs to another account) and restarts.
+
+## Data repository
+
+The code is public; your data is not. RunLog syncs its data folder with a branch of **your own private
+repository** (mine: `AppData`, branch `runlog`). It is a setting: entered when cloning (first launch →
+Clone from GitHub…) and shown or changed with **RunLog → Data Repository…**.

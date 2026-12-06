@@ -1,13 +1,12 @@
 import Foundation
 
-/// The data folder is a clone of the `runlog` branch of the AppData repository (one data repository, one
-/// branch per app; the code is in the RunLog repository). Every change is committed at once (no network);
+/// The data folder is a clone of one branch of your own private data repository (a setting: `DataRepo`;
+/// the code is in the public RunLog repository). Every change is committed at once (no network);
 /// Sync commits, pulls with rebase and pushes.
 struct Git {
     let root: URL
     static let exe = "/usr/bin/git"
-    static let dataBranch = "runlog"
-    static let dataRepo = "https://github.com/andreabarsanti-alt/AppData.git"
+    static var dataBranch: String { DataRepo.branch }
 
     func run(_ args: String...) throws -> String { try run(args) }
     func run(_ args: [String]) throws -> String {
@@ -60,7 +59,7 @@ struct Git {
 
     /// Commit, pull (rebase), push. A failed pull is aborted: nothing changes locally.
     func sync() throws -> String {
-        guard isRepo else { throw AppError("The data folder is not a git checkout of AppData/\(Self.dataBranch).") }
+        guard isRepo else { throw AppError("The data folder is not a git checkout of the data repository (branch \(Self.dataBranch)).") }
         let l = DataLock.of(root); l.lock(); defer { l.unlock() }
         commit("Update RunLog data")
         let before = (try? run("rev-parse", "HEAD"))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -84,6 +83,21 @@ struct Git {
     static func clone(_ url: String, into dest: URL) throws {
         let r = try runCommand(exe, ["clone", "-q", "--branch", dataBranch, "--single-branch", url, dest.path])
         guard r.status == 0 else { throw AppError(r.output.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+}
+
+/// Where the data is synced: a private repository of your own and its branch for this app. Kept in this
+/// account's preferences (no default URL: the code is public, the data repository is each user's own),
+/// prefilled when cloning; changed with RunLog → Data Repository….
+enum DataRepo {
+    static let defaultBranch = "runlog"
+    static var url: String {
+        get { UserDefaults.standard.string(forKey: "dataRepository") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "dataRepository") }
+    }
+    static var branch: String {
+        get { UserDefaults.standard.string(forKey: "dataBranch").flatMap { $0.isEmpty ? nil : $0 } ?? defaultBranch }
+        set { UserDefaults.standard.set(newValue, forKey: "dataBranch") }
     }
 }
 

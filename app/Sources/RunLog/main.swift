@@ -142,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     func chooseDataFolder(firstRun: Bool) {
         let a = NSAlert()
         a.messageText = firstRun ? "Where is your RunLog data?" : "Change data folder"
-        a.informativeText = "RunLog's data lives in the \"runlog\" branch of the AppData repository. "
+        a.informativeText = "RunLog's data lives in a branch of your own private repository on GitHub. "
             + "Choose a folder where it is already checked out (e.g. RunLogData in your home folder), or clone it from GitHub."
         a.addButton(withTitle: "Clone from GitHub…")
         a.addButton(withTitle: "Choose Folder…")
@@ -163,10 +163,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     func cloneDataRepo(firstRun: Bool) {
         let a = NSAlert()
         a.messageText = "Clone RunLog data"
-        a.informativeText = "Repository URL:"
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 380, height: 24))
-        field.stringValue = Git.dataRepo
-        a.accessoryView = field
+        a.informativeText = "Your private data repository and the branch for RunLog."
+        let (box, field, branchField) = repoFields(url: DataRepo.url, branch: DataRepo.branch)
+        a.accessoryView = box
         a.addButton(withTitle: "Next…")
         a.addButton(withTitle: "Cancel")
         guard a.runModal() == .alertFirstButtonReturn else { return chooseDataFolder(firstRun: firstRun) }
@@ -177,14 +176,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         p.directoryURL = FileManager.default.homeDirectoryForCurrentUser
         guard p.runModal() == .OK, let parent = p.url else { return chooseDataFolder(firstRun: firstRun) }
         let dest = parent.appendingPathComponent("RunLogData")
+        DataRepo.url = field.stringValue.trimmingCharacters(in: .whitespaces)
+        DataRepo.branch = branchField.stringValue.trimmingCharacters(in: .whitespaces)
         do {
-            try Git.clone(field.stringValue.trimmingCharacters(in: .whitespaces), into: dest)
+            try Git.clone(DataRepo.url, into: dest)
             open(dataRoot: dest)
         } catch {
             alert("Clone failed", error.localizedDescription
                   + "\n\nFor a private repository, sign in to GitHub first (for example with `gh auth login` in Terminal).")
             chooseDataFolder(firstRun: firstRun)
         }
+    }
+
+    /// URL and branch fields for the data repository.
+    func repoFields(url: String, branch: String) -> (NSView, NSTextField, NSTextField) {
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 56))
+        let field = NSTextField(frame: NSRect(x: 0, y: 30, width: 420, height: 24))
+        field.placeholderString = "https://github.com/you/your-data-repo.git"
+        field.stringValue = url
+        let branchField = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+        branchField.placeholderString = "branch"
+        branchField.stringValue = branch
+        box.addSubview(field); box.addSubview(branchField)
+        return (box, field, branchField)
+    }
+
+    /// Shows the data folder's repository and branch; changes the repository URL (e.g. after renaming it).
+    @objc func editDataRepo(_ sender: Any?) {
+        guard let root = api?.root else { return }
+        let git = Git(root: root)
+        let current = (try? git.run("remote", "get-url", "origin"))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? DataRepo.url
+        let branch = (try? git.run("rev-parse", "--abbrev-ref", "HEAD"))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? DataRepo.branch
+        let a = NSAlert()
+        a.messageText = "Data repository"
+        a.informativeText = "Where Sync pushes and pulls this data folder (\(root.path)). The branch is fixed for an existing folder."
+        let (box, field, branchField) = repoFields(url: current, branch: branch)
+        branchField.isEditable = false
+        a.accessoryView = box
+        a.addButton(withTitle: "Save"); a.addButton(withTitle: "Cancel")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let url = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !url.isEmpty else { return }
+        do {
+            if url != current { _ = try git.run("remote", "set-url", "origin", url) }
+            DataRepo.url = url; DataRepo.branch = branch
+        } catch { alert("Could not change the repository", error.localizedDescription) }
     }
 
     @objc func revealDataFolder(_ sender: Any?) {
@@ -245,6 +281,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         let a = NSAlert(); a.messageText = title; a.informativeText = text; a.runModal()
     }
 
+    /// Downloads the release, replaces the app in /Applications and restarts it.
+    func installUpdate(_ u: UpdateInfo) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            do { Update.relaunch(try Update.install(u)) }
+            catch {
+                DispatchQueue.main.async {
+                    let a = NSAlert(); a.messageText = "Could not install RunLog \(u.latest ?? "")"
+                    a.informativeText = error.localizedDescription; a.runModal()
+                }
+            }
+        }
+    }
+
     @objc func checkForUpdates(_ sender: Any?) {
         DispatchQueue.global(qos: .userInitiated).async {
             let u = Update.check()
@@ -253,8 +302,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
                 if u.newer, let latest = u.latest {
                     a.messageText = "RunLog \(latest) is available"
                     a.informativeText = "You have \(u.current).\n\n\(u.notes ?? "")"
-                    a.addButton(withTitle: "Open Release Page"); a.addButton(withTitle: "Later")
-                    if a.runModal() == .alertFirstButtonReturn, let s = u.url, let url = URL(string: s) { NSWorkspace.shared.open(url) }
+                    a.addButton(withTitle: "Download & Install"); a.addButton(withTitle: "Later")
+                    if a.runModal() == .alertFirstButtonReturn { self.installUpdate(u) }
                 } else {
                     a.messageText = u.error != nil ? "Could not check for updates" : "RunLog is up to date"
                     a.informativeText = u.error ?? "Version \(u.current)\(u.latest.map { " (latest release: \($0))" } ?? "")."
@@ -288,6 +337,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             item("Check for Updates…", #selector(checkForUpdates(_:))),
             .separator(),
             item("Change Data Folder…", #selector(chooseDataFolderMenu(_:))),
+            item("Data Repository…", #selector(editDataRepo(_:))),
             item("Show Data Folder in Finder", #selector(revealDataFolder(_:))),
             .separator(),
             item("Hide RunLog", #selector(NSApplication.hide(_:)), "h"),

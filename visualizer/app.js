@@ -99,6 +99,7 @@ async function act(label, fn, after) {
   await load();
 }
 window.actions = {
+  installUpdate: () => act("Downloading and installing (RunLog will restart)", () => api("POST", "/api/update/install"), () => {}),
   openUpdate: () => api("POST", "/api/open", { url: UPDATE.url }),
   sync: () => act("Syncing", () => api("POST", "/api/sync"), r => MSG = r.report),
   importRuntastic: () => act("Importing", () => api("POST", "/api/import/runtastic"), r => {
@@ -173,7 +174,7 @@ function header(page) {
       <div class="seg">${["run", "swim"].map(s => `<button data-sport="${s}" aria-pressed="${SPORT === s}">${s === "run" ? "Runs" : "Swims"}</button>`).join("")}</div>
       <div class="right"><span>${esc(status)}</span>${RO() ? "" : `<button data-act="sync" ${BUSY ? "disabled" : ""}>Sync</button>`}</div></div>
     ${UPDATE?.newer ? `<div class="card" style="margin:8px 0"><b>RunLog ${esc(UPDATE.latest)} is available</b> <span class="mu">(you have ${esc(UPDATE.current)})</span>${UPDATE.notes ? `<div class="mu" style="white-space:pre-wrap">${esc(UPDATE.notes)}</div>` : ""}
-      ${UPDATE.url ? `<button data-act="openUpdate">Download</button>` : ""}</div>` : ""}
+      ${UPDATE.download ? `<button data-act="installUpdate" ${BUSY ? "disabled" : ""}>Download &amp; Install</button>` : UPDATE.url ? `<button data-act="openUpdate">Release page</button>` : ""}</div>` : ""}
     <nav class="tabs">${tab("", "Overview")}${tab("activities", "Activities")}${tab("records", "Personal bests")}${tab("intervals", "Intervals")}${tab("heatmap", "Heatmap")}${tab("years", "Years")}${tab("data", "Data")}</nav>`;
 }
 
@@ -621,7 +622,7 @@ function dataPage() {
       <dt>Last change</dt><dd>${g.last_commit ? esc(new Date(g.last_commit).toLocaleString()) : "–"}</dd>
       <dt>Activities</dt><dd>${STATE.activities}</dd>
       <dt>Excluded</dt><dd>${RECORDS.excluded.length} personal-best exclusion${RECORDS.excluded.length === 1 ? "" : "s"}</dd></dl>
-      <p class="sub">Every change is committed at once; <b>Sync</b> pulls and pushes it to GitHub (AppData, branch runlog).</p>
+      <p class="sub">Every change is committed at once; <b>Sync</b> pulls and pushes it to your private data repository on GitHub (RunLog → Data Repository…).</p>
       <button data-act="sync" ${BUSY ? "disabled" : ""}>Sync</button></div>
     <div class="card"><h2>Export for phone</h2><p class="sub">Writes a read-only copy of this page with all the data inside (a folder with index.html). Open it in any browser; maps need the internet.
       It contains your GPS tracks: keep it private.</p><button data-act="exportPage" ${BUSY ? "disabled" : ""}>Export Page…</button></div>

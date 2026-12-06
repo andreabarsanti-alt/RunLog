@@ -425,9 +425,14 @@ final class API: @unchecked Sendable {
         case ("GET", "activity", 2): return try j(try detail(r[1]))
         case ("GET", "records", 1): return try j(Records.load(root))
         case ("GET", "update", 1): return try j(Update.check())
+        case ("POST", "update", 2) where r[1] == "install":
+            let u = Update.check()
+            guard u.newer else { throw AppError(u.error ?? "Already up to date.") }
+            Update.relaunch(try Update.install(u))
+            return ok
         case ("POST", "open", 1):
             // only the app's own GitHub pages
-            guard let s = body["url"] as? String, s.hasPrefix(Update.repo + "/"), let u = URL(string: s) else { throw AppError("Not an app page") }
+            guard let s = body["url"] as? String, s.hasPrefix("https://github.com/\(Update.repo)/"), let u = URL(string: s) else { throw AppError("Not an app page") }
             DispatchQueue.main.async { self.openURL?(u) }
             return ok
         case ("POST", "records", 2) where r[1] == "exclude":
