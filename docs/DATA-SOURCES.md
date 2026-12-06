@@ -75,7 +75,26 @@ To fill the 2019–2022 GPS gaps later: Strava's archive (strava.com → Setting
 Delete Your Account → **Request Your Archive**) holds the original files of everything that reached
 Strava. A Strava-archive importer would match these sessions by start time and add the route.
 
-## 6. Options considered for new sessions
+## 6. Strava export compared (checked 6 Dec 2026 on the same sessions)
+
+Strava's archive (`export_<id>.zip`: `activities.csv` + `activities/*.fit.gz|gpx`) holds files that **Strava
+rebuilt** from Health (FIT manufacturer 265 = Strava), not the Watch's originals. It covers 2022 → today only
+(2 runs in 2021), so it cannot fill the Nike Run Club gap.
+
+| | Health export | Strava export |
+|---|---|---|
+| Run GPS, heart rate | 1 s | 1 s, plus running power |
+| Your marked segments | Marker events | **yes**, as FIT laps (27 Nov 2026: 3.0 / 5.0 / 2.0 km) |
+| Watch km splits | yes | no (Strava computes its own) |
+| Pool lengths, stroke, SWOLF | every length | **none**: distance and heart rate only, 2 meaningless laps |
+| Run with GPS lost (24 Nov 2024 marathon) | distance only every ~3 min (91 samples) + km splits | **distance every 2–3 s** for the whole run (read live from HealthKit) |
+| Names, shoes, descriptions | no | yes ("Firenze marathon", ASICS Nimbus 26) |
+
+Verdict: Strava cannot replace Health (pool swims lose all detail). It could *add* to it: titles and shoes, and
+a fine distance stream for runs where the GPS failed (exact bests at every distance instead of km splits).
+`activities.csv` dates are in UTC.
+
+## 7. Options considered for new sessions
 
 | Option | Effort per session | Detail | Verdict |
 |---|---|---|---|
@@ -86,7 +105,7 @@ Strava. A Strava-archive importer would match these sessions by start time and a
 
 A web page alone cannot read Health: on iOS only an installed app can use HealthKit.
 
-## 7. Rules that hold for every source
+## 8. Rules that hold for every source
 
 - Indoor and manual runs, and open-water swims, count toward total distance only.
 - Pool swims: personal bests on whole 25 m lengths, timed from the start of the first to the end of the last.
