@@ -4,7 +4,7 @@ import Foundation
 /// position); everything here works from those.
 enum Analysis {
     /// Bump when results change, so cached results are recomputed.
-    static let version = 10
+    static let version = 12
 
     static let runDistances: [(key: String, m: Double)] = [
         ("400m", 400), ("800m", 800), ("1K", 1000), ("1600m", 1600), ("3K", 3000),
@@ -130,31 +130,38 @@ enum Analysis {
         let want = Int((a.dist / 1000).rounded(.up))
         guard let c = chains.filter({ abs($0.count - want) <= 1 }).max(by: { $0.count < $1.count }), c.count >= 2 else { return nil }
         return c.enumerated().map { i, seg in
-            let end = i == c.count - 1 ? a.dist : min(a.dist, Double(i + 1) * 1000)
+            // each segment is one km; only a last segment past the last whole km is the partial rest
+            // (the Watch does not always write that one)
+            let end = min(a.dist, Double(i + 1) * 1000)
             return [end.rounded(), (movingSeconds(a, seg[0], seg[0] + seg[1]) * 10).rounded() / 10]
         }.filter { $0[1] > 0 }
     }
 
-    /// Personal bests from the Watch's km splits, for a run whose GPS track covers clearly less than the Watch
-    /// measured (GPS lost, or no route). The stream is linear inside each km, so a distance under 1 km gets the
-    /// fastest km's pace: an upper bound, like a whole km split is an exact 1K.
-    static func watchSplitEfforts(_ a: Activity, trackDistance: Double) -> [String: [Double]] {
-        guard a.sport == "run", a.env == "outdoor", !a.manual, trackDistance < 0.9 * a.dist,
-              let sp = watchSplits(a), sp.count >= 3 else { return [:] }
+    /// Which sessions get personal bests at all: outdoor runs and pool swims (indoor and typed-in runs and
+    /// open-water swims count toward total distance only).
+    static func countsForBests(_ a: Activity) -> Bool {
+        a.sport == "run" ? a.env == "outdoor" && !a.manual : a.env == "pool"
+    }
+
+    /// Bounds from the Watch's km splits: a km split is an exact 1K; inside a km the pace is taken as even, so
+    /// shorter distances get the fastest km's pace and longer ones the fastest run of whole kms — each an upper
+    /// bound for the true fastest stretch.
+    static func watchSplitEfforts(_ a: Activity) -> [String: [Double]] {
+        guard a.sport == "run", countsForBests(a), let sp = watchSplits(a), sp.count >= 2 else { return [:] }
         var s = Stream(t: [0], d: [0])
         for x in sp { s.t.append(s.t.last! + x[1]); s.d.append(x[0]) }
         return bestEfforts(s)
     }
 
-    /// Personal bests for a run known only by its totals (no timed track, no Watch splits; e.g. Nike Run Club):
-    /// every distance up to the run's at its average pace — an upper bound, as the fastest stretch inside a run
-    /// is never slower than the run's average.
+    /// Bounds from the session's average pace, for every distance up to its length: the fastest stretch inside
+    /// a session is never slower than the session's average (rests included).
     static func wholeRunEfforts(_ a: Activity) -> [String: [Double]] {
-        guard a.sport == "run", a.env == "outdoor", !a.manual, a.dist > 0, a.dur > 0 else { return [:] }
+        guard countsForBests(a), a.dist > 0, a.dur > 0 else { return [:] }
         var out: [String: [Double]] = [:]
-        for (key, D) in runDistances where D <= a.dist {
+        let (list, cap) = a.sport == "run" ? (runDistances, maxRunSpeed) : (swimDistances, maxSwimSpeed)
+        for (key, D) in list where D <= a.dist {
             let t = a.dur * D / a.dist
-            if D / t <= maxRunSpeed { out[key] = [(t * 10).rounded() / 10, 0, D] }
+            if D / t <= cap { out[key] = [(t * 10).rounded() / 10, 0, D] }
         }
         return out
     }

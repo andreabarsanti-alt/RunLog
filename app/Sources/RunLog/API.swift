@@ -61,21 +61,16 @@ final class API: @unchecked Sendable {
     static func summarize(_ a: Activity, file: String) -> IndexCache.Entry {
         var e = summarizeTrack(a, file: file)
         e.summary.name = a.name; e.summary.gear = a.gear; e.summary.trackFrom = a.trackFrom
-        // GPS lost for part of the run (or no route): the longer distances from the Watch's own km splits
-        let st = a.hasTrack && !a.untimed ? Analysis.clean(a) : nil
-        let w = Analysis.watchSplitEfforts(a, trackDistance: st?.d.last ?? 0)
-        for (k, v) in w.sorted(by: { $0.key < $1.key }) where e.summary.be?[k] == nil {
+        // Every distance takes the best evidence there is: the exact fastest stretch of the track (or lengths),
+        // or a bound from the Watch's km splits, or from the session's average pace — whichever is fastest.
+        let watch = Analysis.watchSplitEfforts(a), whole = Analysis.wholeRunEfforts(a)
+        for k in Set(watch.keys).union(whole.keys).sorted() {
+            let own = e.summary.be?[k]?[0] ?? .infinity
+            let w = watch[k]?[0] ?? .infinity, h = whole[k]?[0] ?? .infinity
+            guard min(w, h) < own else { continue }
             e.summary.be = e.summary.be ?? [:]
-            e.summary.be![k] = v
-            e.summary.beWatch = (e.summary.beWatch ?? []) + [k]
-        }
-        // only totals known (no timed track, no Watch splits): the distance closest to the whole run, at its average pace
-        if (st?.d.last ?? 0) < 0.5 * a.dist && w.isEmpty && Analysis.watchSplits(a) == nil {
-            for (k, v) in Analysis.wholeRunEfforts(a).sorted(by: { $0.key < $1.key }) where e.summary.be?[k] == nil {
-                e.summary.be = e.summary.be ?? [:]
-                e.summary.be![k] = v
-                e.summary.beWhole = (e.summary.beWhole ?? []) + [k]
-            }
+            if w <= h { e.summary.be![k] = watch[k]!; e.summary.beWatch = (e.summary.beWatch ?? []) + [k] }
+            else { e.summary.be![k] = whole[k]!; e.summary.beWhole = (e.summary.beWhole ?? []) + [k] }
         }
         return e
     }
