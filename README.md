@@ -55,7 +55,7 @@ scripts/build-app.sh
 open build/RunLog.app
 ```
 
-Apple silicon (arm64), macOS 13+, no dependencies. Leaflet 1.9.4 (BSD-2) is vendored in
+Apple silicon and Intel (universal), macOS 13+, no dependencies. Leaflet 1.9.4 (BSD-2) is vendored in
 `visualizer/vendor/`; map tiles come from OpenStreetMap, so maps need the internet.
 
 ## Repository layout
