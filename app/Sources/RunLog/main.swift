@@ -364,7 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         ])
         sub("View", [
             route("Overview", "#/", "1"), route("Activities", "#/activities", "2"),
-            route("Personal Bests", "#/records", "3"), route("Intervals", "#/intervals", "4"),
+            route("Personal Bests", "#/records", "3"), route("Workouts", "#/intervals", "4"),
             route("Heatmap", "#/heatmap", "5"), route("Years", "#/years", "6"),
             .separator(),
             item("Reload", #selector(reload(_:)), "r"),

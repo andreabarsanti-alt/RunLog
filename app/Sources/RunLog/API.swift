@@ -12,6 +12,7 @@ struct Summary: Codable {
     var beWatch: [String]?               // distances in `be` that come from the Watch's km splits (GPS lost)
     var beWhole: [String]?               // distances in `be` estimated from the whole run's average pace
     var iv: Analysis.Intervals?
+    var prog: Analysis.Progression?      // runs: pace building steadily (then easing off)
     var glitches: Int?
     var hasTrack: Bool
     var pool: Double?
@@ -87,7 +88,8 @@ final class API: @unchecked Sendable {
             let st = Analysis.clean(a)
             if a.sport == "run" && a.env == "outdoor" && !a.manual {
                 s.be = Analysis.bestEfforts(st)
-                s.iv = Analysis.intervals(st)
+                s.iv = Analysis.userSegments(a, st).flatMap { Analysis.segmentIntervals($0) } ?? Analysis.intervals(st)
+                if s.iv == nil { s.prog = Analysis.progression(st) }
             }
             if !st.breaks.isEmpty { s.glitches = st.breaks.count }
             track = Analysis.heatTrack(a)

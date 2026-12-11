@@ -268,7 +268,7 @@ enum Strava {
                 let num = Int(uint(p + 2, 2, big))
                 let nf = Int(b[p + 4]); p += 5
                 guard p + 3 * nf <= end else { break }
-                let fields = (0..<nf).map { (Int(b[p + 3 * $0]), Int(b[p + 3 * $0 + 1]), b[p + 3 * $0 + 2]) }
+                let fields: [(Int, Int, UInt8)] = (0..<nf).map { (k: Int) -> (Int, Int, UInt8) in let q = p + 3 * k; return (Int(b[q]), Int(b[q + 1]), b[q + 2]) }
                 p += 3 * nf
                 var dev = 0
                 if h & 0x20 != 0 {

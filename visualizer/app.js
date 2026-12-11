@@ -180,7 +180,7 @@ function header(page) {
       <div class="right"><span>${esc(status)}</span>${RO() ? "" : `<button data-act="sync" ${BUSY ? "disabled" : ""}>Sync</button>`}</div></div>
     ${UPDATE?.newer ? `<div class="card" style="margin:8px 0"><b>RunLog ${esc(UPDATE.latest)} is available</b> <span class="mu">(you have ${esc(UPDATE.current)})</span>${UPDATE.notes ? `<div class="mu" style="white-space:pre-wrap">${esc(UPDATE.notes)}</div>` : ""}
       ${UPDATE.download ? `<button data-act="installUpdate" ${BUSY ? "disabled" : ""}>Download &amp; Install</button>` : UPDATE.url ? `<button data-act="openUpdate">Release page</button>` : ""}</div>` : ""}
-    <nav class="tabs">${tab("", "Overview")}${tab("activities", "Activities")}${tab("records", "Personal bests")}${tab("intervals", "Intervals")}${tab("heatmap", "Heatmap")}${tab("years", "Years")}${tab("data", "Data")}</nav>`;
+    <nav class="tabs">${tab("", "Overview")}${tab("activities", "Activities")}${tab("records", "Personal bests")}${tab("intervals", "Workouts")}${tab("heatmap", "Heatmap")}${tab("years", "Years")}${tab("data", "Data")}</nav>`;
 }
 
 function periodBar(extra = "") {
@@ -202,12 +202,12 @@ function overview() {
   const outdoor = list.filter(a => a.env === "outdoor" || a.env === "pool").reduce((s, a) => s + a.dist, 0);
   const time = list.reduce((s, a) => s + a.dur, 0);
   const longest = list.reduce((b, a) => !b || a.dist > b.dist ? a : b, null);
-  const ivs = list.filter(a => a.iv).length;
+  const ivs = list.filter(a => a.iv).length, progs = list.filter(a => a.prog).length;
   const recent = list.slice().sort((a, b) => b.start.localeCompare(a.start)).slice(0, 8);
   AFTER.push(() => yoyChart(document.getElementById("yoy")), () => monthChart(document.getElementById("months"), list));
   return periodBar() + `<div class="tiles">
       ${tile("Total distance", `${kmBig(dist)} km`, SPORT === "swim" ? `pool ${kmBig(outdoor)} · open water ${kmBig(dist - outdoor)}` : `outdoor ${kmBig(outdoor)} · indoor ${kmBig(dist - outdoor)}`)}
-      ${tile(SPORT === "swim" ? "Swims" : "Runs", n0.format(list.length), `${ivs} interval session${ivs === 1 ? "" : "s"}`)}
+      ${tile(SPORT === "swim" ? "Swims" : "Runs", n0.format(list.length), `${ivs} interval session${ivs === 1 ? "" : "s"} · ${progs} progression${progs === 1 ? "" : "s"}`)}
       ${tile("Time", hours(time), list.length ? `${distText(dist / list.length, SPORT)} per ${SPORT} on average` : "")}
       ${tile(`Longest ${SPORT}`, longest ? distText(longest.dist, SPORT) : "–", longest ? `<a href="#/activity/${encodeURIComponent(longest.id)}">${day(longest.start)}</a>` : "")}
     </div>
@@ -231,18 +231,18 @@ function pbCards(list) {
 // ---------- activities ----------
 const ACT_COLS = {
   start: a => a.start, type: a => typeOf(a), dist: a => a.dist, dur: a => a.dur, pace: a => a.dist ? a.dur / a.dist : 0,
-  elev: a => a.elev ?? -1, hr: a => a.hr ? a.hr[0] : -1, iv: a => a.iv ? a.iv.label : "", pb: a => -(RANKS[a.id] || []).length,
+  elev: a => a.elev ?? -1, hr: a => a.hr ? a.hr[0] : -1, iv: a => a.iv ? a.iv.label : a.prog ? a.prog.label : "", pb: a => -(RANKS[a.id] || []).length,
 };
 function activities() {
   let list = periodActs();
   const f = ACT_FILTER;
   if (f === "outdoor") list = list.filter(a => (a.env === "outdoor" || a.env === "pool") && !a.manual);
   if (f === "indoor") list = list.filter(a => a.env === "indoor" || a.env === "open_water" || a.manual);
-  if (f === "intervals") list = list.filter(a => a.iv);
+  if (f === "intervals") list = list.filter(a => a.iv || a.prog);
   if (f === "pb") list = list.filter(a => RANKS[a.id]);
   const k = ACT_COLS[ACT_SORT.key], d = ACT_SORT.dir;
   list = list.slice().sort((a, b) => { const x = k(a), y = k(b); return (x < y ? -1 : x > y ? 1 : 0) * d || b.start.localeCompare(a.start); });
-  const fl = [["all", "All"], ["outdoor", SPORT === "swim" ? "Pool" : "Outdoor"], ["indoor", SPORT === "swim" ? "Open water" : "Indoor & manual"], ["intervals", "Intervals"], ["pb", "Top 3 somewhere"]];
+  const fl = [["all", "All"], ["outdoor", SPORT === "swim" ? "Pool" : "Outdoor"], ["indoor", SPORT === "swim" ? "Open water" : "Indoor & manual"], ["intervals", "Workouts"], ["pb", "Top 3 somewhere"]];
   AFTER.push(() => {
     document.querySelectorAll("[data-filter]").forEach(b => b.onclick = () => { ACT_FILTER = b.dataset.filter; render(); });
     document.querySelectorAll("th[data-sort]").forEach(th => th.onclick = () => {
@@ -267,7 +267,7 @@ function actTable(list, sortable) {
       <td>${day(a.start)} <span class="mu">${clock(a.start)}</span></td><td>${typeOf(a)}</td>
       <td class="r">${distText(a.dist, a.sport)}</td><td class="r">${dur(a.dur)}</td><td class="r">${pace(a.dur, a.dist, a.sport)}</td>
       <td class="r">${a.elev != null ? n0.format(a.elev) + " m" : "–"}</td><td class="r">${a.hr ? a.hr[0] : "–"}</td>
-      <td>${[a.name && !/^(Morning|Lunch|Afternoon|Evening|Night) (Run|Swim)$|^(Corsa|Nuotata) (mattutina|pomeridiana|serale|notturna|all'ora di pranzo)$/i.test(a.name) ? esc(a.name) : "", a.iv ? `<span class="mu">${esc(a.iv.label)}</span>` : ""].filter(Boolean).join(" · ")}</td><td>${rankBadges(a)}</td></tr>`).join("")}
+      <td>${[a.name && !/^(Morning|Lunch|Afternoon|Evening|Night) (Run|Swim)$|^(Corsa|Nuotata) (mattutina|pomeridiana|serale|notturna|all'ora di pranzo)$/i.test(a.name) ? esc(a.name) : "", a.iv || a.prog ? `<span class="mu">${esc((a.iv || a.prog).label)}</span>` : ""].filter(Boolean).join(" · ")}</td><td>${rankBadges(a)}</td></tr>`).join("")}
     </tbody></table></div>`;
 }
 
@@ -290,10 +290,11 @@ function session(id, mode, arg) {
   let hl = [], hlText = "";
   if (mode === "seg" && arg) { const [s, e] = arg.split("-").map(Number); hl = [[s, e]]; const k = (Object.entries(a.be || {}).find(([, v]) => Math.abs(v[1] - s) < 2 && Math.abs(v[2] - e) < 2) || [])[0]; hlText = k ? `Fastest ${k}: ${dur(a.be[k][0])}` : `${km(e - s)} km segment`; }
   if (mode === "reps" && a.iv) { hl = a.iv.reps.map(r => [r[0], r[1]]); hlText = a.iv.label; }
+  if (mode === "reps" && a.prog) { hl = [[a.prog.start_m, a.prog.peak_m]]; hlText = a.prog.label; }
 
   const head = `<div class="hd" style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px">
       <h2 style="font-size:20px">${a.name ? `${esc(a.name)} · ` : ""}${a.sport === "swim" ? "Swim" : "Run"} · ${dayLong(a.start)}, ${clock(a.start)}</h2>
-      <span class="tag">${typeOf(a)}</span>${a.gear ? `<span class="tag">${esc(a.gear)}</span>` : ""}${a.src === "strava" || a.src === "smashrun" ? `<span class="tag">${a.src === "strava" ? "Strava" : "Smashrun"} only</span>` : ""}${a.segs ? `<span class="tag">${a.segs} segments</span>` : ""}${a.iv ? `<span class="tag">${esc(a.iv.label)}</span>` : ""}${rankBadges(a)}</div>`;
+      <span class="tag">${typeOf(a)}</span>${a.gear ? `<span class="tag">${esc(a.gear)}</span>` : ""}${a.src === "strava" || a.src === "smashrun" ? `<span class="tag">${a.src === "strava" ? "Strava" : "Smashrun"} only</span>` : ""}${a.segs ? `<span class="tag">${a.segs} segments</span>` : ""}${a.iv || a.prog ? `<a class="tag" href="#/activity/${encodeURIComponent(a.id)}/reps">${esc((a.iv || a.prog).label)}</a>` : ""}${rankBadges(a)}</div>`;
   const movingNote = d && d.moving_time && Math.abs(d.moving_time - a.dur) > 60 ? `moving ${dur(d.moving_time)} by GPS` : "";
   const tiles = `<div class="tiles">${tile("Distance", distText(a.dist, a.sport))}${tile("Time", dur(a.dur), movingNote)}
       ${tile("Pace", `${pace(a.dur, a.dist, a.sport)} <span class="sub">${paceUnit(a.sport)}</span>`)}
@@ -547,24 +548,41 @@ function records(selKey) {
 
 // ---------- intervals ----------
 function intervals() {
-  const list = periodActs().filter(a => a.iv);
   if (!sportActs().length) return periodBar() + emptySport();
-  const kind = a => a.iv.label.replace(/ \+ \d+ other surges?$/, "");
-  const groups = {};
-  for (const a of list) (groups[kind(a)] ||= []).push(a);
-  const avgPace = a => { const t = a.iv.reps.reduce((s, r) => s + r[2], 0), m = a.iv.reps.reduce((s, r) => s + r[1] - r[0], 0); return t / (m / 1000); };
-  const body = Object.entries(groups).sort((x, y) => y[1].length - x[1].length).map(([k, arr]) => {
-    const best = arr.reduce((b, a) => !b || avgPace(a) < avgPace(b) ? a : b, null);
-    return `<div class="card mb"><div class="hd"><h2>${esc(k)}</h2><span class="sub">${arr.length} session${arr.length > 1 ? "s" : ""} · best average ${dur(avgPace(best))} /km (${day(best.start)})</span></div>
-      <div class="tw"><table><thead><tr><th>Date</th><th>Detected</th><th>Rep paces /km</th><th class="r">Average</th><th class="r">Recovery</th><th class="r">Whole run</th></tr></thead><tbody>
-      ${arr.sort((x, y) => y.start.localeCompare(x.start)).map(a => `<tr class="link" data-go="#/activity/${encodeURIComponent(a.id)}/reps">
-        <td>${day(a.start)}</td><td>${esc(a.iv.label)}</td><td class="reps">${a.iv.reps.map(r => dur(r[2] / ((r[1] - r[0]) / 1000))).join(" · ")}</td>
-        <td class="r b">${dur(avgPace(a))}</td><td class="r">${a.iv.rec_s ? dur(a.iv.rec_s) : "–"}</td><td class="r">${distText(a.dist, a.sport)}</td></tr>`).join("")}
+  const acts = periodActs();
+  const paceOf = reps => { const t = reps.reduce((s, r) => s + r[2], 0), m = reps.reduce((s, r) => s + r[1] - r[0], 0); return t / (m / 1000); };
+  // one card per rep length ("400 m reps"), whatever the count; a session shows under each length it repeats
+  // (≥ 3 reps, ≥ 2 from 1 km), else (a ladder, a few odd pick-ups) under "Ladders & mixed"
+  const groups = {}, mixed = [];
+  for (const a of acts.filter(a => a.iv)) {
+    const by = {};
+    for (const r of a.iv.reps) (by[r[3] ?? Math.round((r[1] - r[0]) / 50) * 50] ||= []).push(r);
+    const lens = Object.keys(by).filter(m => by[m].length >= (m >= 1000 ? 2 : 3));
+    if (!lens.length) { mixed.push({ a, reps: a.iv.reps }); continue; }
+    for (const m of lens) (groups[m] ||= []).push({ a, reps: by[m] });
+  }
+  const card = (title, rows) => {
+    const best = rows.reduce((b, x) => !b || paceOf(x.reps) < paceOf(b.reps) ? x : b, null);
+    return `<div class="card mb"><div class="hd"><h2>${esc(title)}</h2><span class="sub">${rows.length} session${rows.length > 1 ? "s" : ""} · best average ${dur(paceOf(best.reps))} /km (${day(best.a.start)})</span></div>
+      <div class="tw"><table><thead><tr><th>Date</th><th>Session</th><th>Rep paces /km</th><th class="r">Average</th><th class="r">Recovery</th><th class="r">Whole run</th></tr></thead><tbody>
+      ${rows.sort((x, y) => y.a.start.localeCompare(x.a.start)).map(({ a, reps }) => `<tr class="link" data-go="#/activity/${encodeURIComponent(a.id)}/reps">
+        <td>${day(a.start)}</td><td>${esc(a.iv.label)}${a.iv.from_segs ? ` <span class="mu" title="Reps are the segments you marked on the Watch">· segments</span>` : ""}</td><td class="reps">${reps.map(r => dur(r[2] / ((r[1] - r[0]) / 1000))).join(" · ")}</td>
+        <td class="r b">${dur(paceOf(reps))}</td><td class="r">${a.iv.rec_s ? dur(a.iv.rec_s) : "–"}</td><td class="r">${distText(a.dist, a.sport)}</td></tr>`).join("")}
       </tbody></table></div></div>`;
-  }).join("");
-  return periodBar() + (body || `<div class="card empty">No interval sessions detected${PERIOD === "all" ? "" : ` in ${PERIOD}`}.</div>`)
-    + `<p class="sub">Sessions are detected from the pace alone: at least three reps of similar length, clearly faster than the jog between them. Steady runs with walk breaks are not counted.</p>`;
+  };
+  const progs = acts.filter(a => a.prog).sort((x, y) => y.start.localeCompare(x.start));
+  const progCard = progs.length ? `<div class="card mb"><div class="hd"><h2>Progressions</h2><span class="sub">${progs.length} session${progs.length > 1 ? "s" : ""} · pace building steadily, then easing off</span></div>
+      <div class="tw"><table><thead><tr><th>Date</th><th class="r">Start</th><th class="r">Peak</th><th class="r">Build-up</th><th class="r">Whole run</th></tr></thead><tbody>
+      ${progs.map(a => `<tr class="link" data-go="#/activity/${encodeURIComponent(a.id)}/reps">
+        <td>${day(a.start)}</td><td class="r">${dur(a.prog.from_s)}</td><td class="r b">${dur(a.prog.to_s)}</td>
+        <td class="r">${km(a.prog.peak_m - a.prog.start_m)} km</td><td class="r">${distText(a.dist, a.sport)}</td></tr>`).join("")}
+      </tbody></table></div></div>` : "";
+  const body = Object.keys(groups).map(Number).sort((x, y) => x - y).map(m => card(`${fmtRep(m)} reps`, groups[m])).join("")
+    + (mixed.length ? card("Ladders & mixed", mixed) : "") + progCard;
+  return periodBar() + (body || `<div class="card empty">No interval sessions or progressions detected${PERIOD === "all" ? "" : ` in ${PERIOD}`}.</div>`)
+    + `<p class="sub">Found from the pace alone, or from the segments you marked on the Watch when you marked each rep. Intervals: at least three reps clearly faster than the recoveries (steady runs with walk breaks are not counted), grouped by rep length. Progressions: the pace builds steadily over at least half the run (not just an easy first km), then eases off.</p>`;
 }
+const fmtRep = m => m >= 1000 && m % 100 === 0 ? `${m / 1000} km` : `${m} m`;
 
 // ---------- years ----------
 function years() {

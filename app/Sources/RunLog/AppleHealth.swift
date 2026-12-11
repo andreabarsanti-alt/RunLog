@@ -468,9 +468,11 @@ enum AppleHealth {
         a.markers = w.events.filter { $0.type == "Marker" }.map { rel($0.t) }.sorted()
         a.segments = w.events.filter { $0.type == "Segment" }.sorted { $0.t < $1.t }.map { [rel($0.t), ($0.dur * 10).rounded() / 10] }
         if a.sport == "swim" {
-            a.laps = w.events.filter { $0.type == "Lap" }.sorted { $0.t < $1.t }.map { e in
-                [((e.t - a.t0) * 100).rounded() / 100, (e.dur * 100).rounded() / 100,
-                 Double(e.meta["HKSwimmingStrokeStyle"] ?? "") ?? 0, ((Double(e.meta["HKSWOLFScore"] ?? "") ?? 0) * 10).rounded() / 10]
+            a.laps = w.events.filter { $0.type == "Lap" }.sorted { $0.t < $1.t }.map { e -> [Double] in
+                let t: Double = ((e.t - a.t0) * 100).rounded() / 100, dur: Double = (e.dur * 100).rounded() / 100
+                let style: Double = Double(e.meta["HKSwimmingStrokeStyle"] ?? "") ?? 0
+                let swolf: Double = ((Double(e.meta["HKSWOLFScore"] ?? "") ?? 0) * 10).rounded() / 10
+                return [t, dur, style, swolf]
             }
         }
         return a

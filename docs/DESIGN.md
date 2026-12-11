@@ -43,7 +43,14 @@ Requests: `GET /api/state | activities | tracks | activity/<id> | records`;
   (two pointers over cumulative distance, start interpolated). One entry per session in rankings.
 - **Intervals**: pace smoothed over ±8 s → Otsu split of running speeds (walk breaks excluded) → fast blocks
   ≥ 40 s → accepted with ≥ 3 reps of similar length (±15 %), reps ≥ 20 % faster than the jog, ≤ 55 % of the run
-  fast. Labels snap to standard rep lengths (400 m, 1 km, …).
+  fast. Labels snap to standard rep lengths (400 m, 1 km, …). When you marked segments on the Watch, those come
+  first: segments split fast/slow (Otsu on their speeds), neighbouring fast ones joined, ≥ 3 reps none first or
+  last, ≥ 20 % faster than the recoveries; every rep kept (ladders too). Each rep carries its snapped length, and
+  the Workouts page groups by it ("400 m reps").
+- **Progressions** (runs without intervals): speed per distance bin (~1/40 of the run), best two-line fit (rise
+  to an apex, then fall). The rise covers ≥ 50 % and ≥ 3 km, is straight (R² ≥ 0.6, Spearman ≥ 0.75), beats a
+  two-level step (easy start then steady), builds through each quarter (last ≥ 13 % faster than first), gains
+  ≥ 12 %, peaks at the run's fastest stretch; what follows is short or slowing down.
 - **Splits**: the Watch's own km chain of Segment events when there is one (moving time, pauses left out);
   otherwise per km on the cleaned stream. **Pace chart**: ±15 s smoothing.
 - **Best of all evidence**, for every distance of every session that counts for bests (outdoor runs, pool

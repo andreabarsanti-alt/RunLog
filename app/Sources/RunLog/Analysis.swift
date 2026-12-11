@@ -4,7 +4,7 @@ import Foundation
 /// position); everything here works from those.
 enum Analysis {
     /// Bump when results change, so cached results are recomputed.
-    static let version = 15
+    static let version = 17
 
     static let runDistances: [(key: String, m: Double)] = [
         ("400m", 400), ("800m", 800), ("1K", 1000), ("1600m", 1600), ("3K", 3000),
@@ -223,9 +223,72 @@ enum Analysis {
 
     struct Intervals: Codable {
         var label: String
-        var reps: [[Double]]        // [start_m, end_m, seconds]
+        var reps: [[Double]]        // [start_m, end_m, seconds, rep length (snapped, m)]
         var recS: Double?           // median recovery between reps, seconds
         var contrast: Double        // rep speed / jog speed
+        var fromSegs: Bool?         // reps are the segments you marked on the Watch
+    }
+
+    /// Reps grouped by length (±tolerance) and labelled "4 × 400 m + 3 × 1 km"; each rep gets its group's
+    /// snapped length as a 4th value. Groups shorter than `minGroup` are left out (counted as other surges).
+    static func groupReps(_ rows: [[Double]], tolerance: Double, minGroup: Int) -> (label: String, kept: [[Double]])? {
+        var groups: [(med: Double, reps: [[Double]])] = []
+        for r in rows.sorted(by: { ($0[1] - $0[0]) < ($1[1] - $1[0]) }) {
+            let dist = r[1] - r[0]
+            if let g = groups.last, abs(dist - g.med) / g.med <= tolerance {
+                groups[groups.count - 1].reps.append(r)
+                groups[groups.count - 1].med = median(groups[groups.count - 1].reps.map { $0[1] - $0[0] })
+            } else {
+                groups.append((dist, [r]))
+            }
+        }
+        let main = groups.filter { $0.reps.count >= minGroup }
+        guard !main.isEmpty else { return nil }
+        // groups that snap to the same length are one (6 × ~200 m + 6 × 200 m is 12 × 200 m)
+        var snapped: [(m: Double, exact: Bool, reps: [[Double]])] = []
+        for g in main {
+            let (m, exact) = snapRep(g.med)
+            if let i = snapped.firstIndex(where: { $0.m == m }) { snapped[i].reps += g.reps; snapped[i].exact = snapped[i].exact || exact }
+            else { snapped.append((m, exact, g.reps)) }
+        }
+        var parts: [String] = [], kept: [[Double]] = []
+        for g in snapped.sorted(by: { ($0.reps.map { $0[0] }.min() ?? 0) < ($1.reps.map { $0[0] }.min() ?? 0) }) {
+            parts.append((g.reps.count > 1 ? "\(g.reps.count) × " : "") + "\(g.exact ? "" : "~")\(fmtDist(g.m))")
+            kept += g.reps.map { [$0[0], $0[1], $0[2], g.m] }
+        }
+        kept.sort { $0[0] < $1[0] }
+        let others = rows.count - kept.count
+        if others > 0 { parts.append("\(others) other surge\(others > 1 ? "s" : "")") }
+        return (parts.joined(separator: " + "), kept)
+    }
+
+    /// Reps from the segments you marked on the Watch (exact boundaries, when you mark each rep and recovery):
+    /// segments split fast/slow at Otsu's threshold on their speeds, neighbouring fast ones joined (a marker in
+    /// the middle of a rep). Accepted with ≥ 3 fast blocks, none first or last, ≥ 20 % faster than the
+    /// recoveries. Every rep is kept: a ladder (1200-1000-800-…) is a session too.
+    static func segmentIntervals(_ segs: [[Double]], minContrast: Double = 1.2, minReps: Int = 3) -> Intervals? {
+        let segs = segs.filter { $0[1] > $0[0] && $0[2] > 0 }
+        guard segs.count >= 2 * minReps + 1 else { return nil }
+        let speed = segs.map { ($0[1] - $0[0]) / $0[2] }
+        guard let thr = otsu(speed) else { return nil }
+        var blocks: [[Double]] = [], slow: [Double] = [], recs: [Double] = []
+        var prevFast = false
+        for (i, sg) in segs.enumerated() {
+            let fast = speed[i] > thr
+            if fast {
+                if prevFast { blocks[blocks.count - 1][1] = sg[1]; blocks[blocks.count - 1][2] += sg[2] } else { blocks.append(sg) }
+            } else {
+                slow.append(speed[i])
+                if i > 0 && i < segs.count - 1 && !blocks.isEmpty { recs.append(sg[2]) }
+            }
+            prevFast = fast
+        }
+        guard blocks.count >= minReps, !slow.isEmpty, speed[0] <= thr, speed[segs.count - 1] <= thr else { return nil }
+        let fastSpeed = median(blocks.map { ($0[1] - $0[0]) / $0[2] })
+        let contrast = fastSpeed / median(slow)
+        guard contrast >= minContrast, let (label, kept) = groupReps(blocks, tolerance: 0.1, minGroup: 1) else { return nil }
+        return Intervals(label: label, reps: kept, recS: recs.isEmpty ? nil : median(recs).rounded(),
+                         contrast: (contrast * 100).rounded() / 100, fromSegs: true)
     }
 
     static func otsu(_ v: [Double], bins: Int = 60) -> Double? {
@@ -300,30 +363,102 @@ enum Analysis {
         guard contrast >= minContrast, Double(fast.count) / Double(running.count) <= maxFastShare else { return nil }
 
         let rows = reps.map { [D[$0.0].rounded(), D[min($0.1, n - 1)].rounded(), Double($0.1 - $0.0)] }
-        var groups: [(med: Double, reps: [[Double]])] = []
-        for r in rows.sorted(by: { ($0[1] - $0[0]) < ($1[1] - $1[0]) }) {
-            let dist = r[1] - r[0]
-            if let g = groups.last, abs(dist - g.med) / g.med <= tolerance {
-                groups[groups.count - 1].reps.append(r)
-                groups[groups.count - 1].med = median(groups[groups.count - 1].reps.map { $0[1] - $0[0] })
-            } else {
-                groups.append((dist, [r]))
-            }
-        }
-        let main = groups.filter { $0.reps.count >= minReps }
-        guard !main.isEmpty else { return nil }
-        var parts: [String] = [], kept: [[Double]] = []
-        for g in main.sorted(by: { ($0.reps.map { $0[0] }.min() ?? 0) < ($1.reps.map { $0[0] }.min() ?? 0) }) {
-            let (m, exact) = snapRep(g.med)
-            parts.append("\(g.reps.count) × \(exact ? "" : "~")\(fmtDist(m))")
-            kept += g.reps
-        }
-        kept.sort { $0[0] < $1[0] }
-        let others = rows.count - kept.count
-        if others > 0 { parts.append("\(others) other surge\(others > 1 ? "s" : "")") }
+        guard let (label, kept) = groupReps(rows, tolerance: tolerance, minGroup: minReps) else { return nil }
         let rec = (0..<(reps.count - 1)).map { Double(reps[$0 + 1].0 - reps[$0].1) }
-        return Intervals(label: parts.joined(separator: " + "), reps: kept,
+        return Intervals(label: label, reps: kept,
                          recS: rec.isEmpty ? nil : median(rec).rounded(), contrast: (contrast * 100).rounded() / 100)
+    }
+
+    // MARK: progressions
+
+    struct Progression: Codable {
+        var label: String
+        var startM: Double, peakM: Double, endM: Double   // ramp from start to peak, then (maybe) easing off
+        var fromS: Double, toS: Double                    // fitted pace at the start and at the peak, s/km
+        var r2: Double                                    // how straight the ramp is
+    }
+
+    /// A run whose pace builds steadily and then (maybe) eases off: a triangle in the speed profile.
+    /// Speed per distance bin (~1/40 of the run, ≥ 200 m), median of 3 to drop traffic-light stops; then the
+    /// best two-line fit (rise to an apex, fall after it). Accepted when the rise covers ≥ 50 % and ≥ 3 km, is
+    /// straight (R² ≥ 0.6, ranks ρ ≥ 0.75), fits better than a step (an easy start then steady), keeps building
+    /// through each quarter (the last ≥ 13 % faster than the first), gains ≥ 12 % of speed, ends at the run's fastest stretch, and what follows is a
+    /// cool-down (short, or getting slower).
+    static func progression(_ s: Stream, minRise: Double = 0.12, minR2: Double = 0.6, minRho: Double = 0.75) -> Progression? {
+        guard let total = s.d.last, total >= 4000, (s.t.last ?? 0) > 0 else { return nil }
+        let D = resample(s)
+        let L = max(200, total / 40)
+        let n = Int(total / L)
+        guard n >= 12 else { return nil }
+        // time at each bin edge (seconds are D's indices)
+        var edges: [Double] = [0], j = 0
+        for b in 1...n {
+            let x = Double(b) * L
+            while j + 1 < D.count && D[j + 1] < x { j += 1 }
+            guard j + 1 < D.count else { return nil }
+            let f = D[j + 1] > D[j] ? (x - D[j]) / (D[j + 1] - D[j]) : 0
+            edges.append(Double(j) + f)
+        }
+        let raw = (0..<n).map { L / max(1, edges[$0 + 1] - edges[$0]) }
+        let v = (0..<n).map { i in median(Array(raw[max(0, i - 1)...min(n - 1, i + 1)])) }
+
+        func fit(_ lo: Int, _ hi: Int) -> (a: Double, b: Double, sse: Double, r2: Double) {   // v ≈ a + b·i on lo...hi
+            let xs = (lo...hi).map(Double.init), ys = Array(v[lo...hi]), m = Double(xs.count)
+            let mx = xs.reduce(0, +) / m, my = ys.reduce(0, +) / m
+            var sxy = 0.0, sxx = 0.0, syy = 0.0
+            for k in xs.indices { sxy += (xs[k] - mx) * (ys[k] - my); sxx += (xs[k] - mx) * (xs[k] - mx); syy += (ys[k] - my) * (ys[k] - my) }
+            let b = sxx > 0 ? sxy / sxx : 0, a = my - b * mx
+            let sse = max(0, syy - b * sxy)
+            return (a, b, sse, syy > 0 ? 1 - sse / syy : 0)
+        }
+        var best: (p: Int, sse: Double)?
+        for p in Int((Double(n) * 0.5).rounded(.up))..<n {
+            var sse = fit(0, p).sse
+            if p < n - 1 { sse += fit(p, n - 1).sse }
+            if best == nil || sse < best!.sse { best = (p, sse) }
+        }
+        guard let p = best?.p else { return nil }
+        let up = fit(0, p)
+        let v0 = up.a, vp = up.a + up.b * Double(p)
+        guard v0 > 0.8, up.b > 0, vp / v0 - 1 >= minRise, up.r2 >= minR2, Double(p + 1) * L >= 3000 else { return nil }
+        // Spearman's ρ of the rise
+        func ranks(_ x: [Double]) -> [Double] {
+            let o = x.indices.sorted { x[$0] < x[$1] }
+            var r = [Double](repeating: 0, count: x.count)
+            for (k, i) in o.enumerated() { r[i] = Double(k) }
+            return r
+        }
+        let rv = ranks(Array(v[0...p])), m = Double(p + 1)
+        let rho = 1 - 6 * zip(rv, (0...p).map(Double.init)).reduce(0) { $0 + ($1.0 - $1.1) * ($1.0 - $1.1) } / (m * (m * m - 1))
+        guard rho >= minRho else { return nil }
+        // a ramp, not a step (an easy start, then steady or a tempo block): the line fits the rise better than
+        // any two levels, and the speed keeps building through each quarter of it
+        let rise = Array(v[0...p])
+        var stepSSE = Double.infinity
+        for c in 1..<rise.count {
+            let l = Array(rise[..<c]), r = Array(rise[c...])
+            let ml = l.reduce(0, +) / Double(l.count), mr = r.reduce(0, +) / Double(r.count)
+            stepSSE = min(stepSSE, l.reduce(0) { $0 + ($1 - ml) * ($1 - ml) } + r.reduce(0) { $0 + ($1 - mr) * ($1 - mr) })
+        }
+        guard up.sse < stepSSE else { return nil }
+        let q = (0..<4).map { k -> Double in
+            let part = rise[(k * rise.count / 4)..<((k + 1) * rise.count / 4)]
+            return part.reduce(0, +) / Double(part.count)
+        }
+        guard q[3] / q[0] - 1 >= 0.13, (1..<4).allSatisfy({ q[$0] - q[$0 - 1] >= 0.1 * (q[3] - q[0]) }) else { return nil }
+        // the peak is the fastest stretch of the run
+        let top = v[max(0, p - 1)...p].reduce(0, +) / Double(min(2, p + 1))
+        guard top >= v.sorted()[Int(Double(n - 1) * 0.85)] else { return nil }
+        // after the peak: a cool-down, not more running at the same speed
+        let tail = n - 1 - p
+        if tail >= 3 && Double(tail) / Double(n) > 0.2 {
+            let down = fit(p, n - 1)
+            guard down.b < 0, (down.a + down.b * Double(n - 1)) < vp * 0.92 else { return nil }
+        }
+        let fromS = 1000 / v0, toS = 1000 / vp
+        func pace(_ x: Double) -> String { let t = Int(x.rounded()); return "\(t / 60):" + String(format: "%02d", t % 60) }
+        return Progression(label: "Progression \(pace(fromS)) → \(pace(toS)) /km", startM: 0, peakM: (Double(p + 1) * L).rounded(),
+                           endM: total.rounded(), fromS: fromS.rounded(), toS: toS.rounded(), r2: (up.r2 * 100).rounded() / 100)
     }
 
     // MARK: geometry

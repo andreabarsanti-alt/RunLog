@@ -13,10 +13,10 @@ Design: [docs/DESIGN.md](docs/DESIGN.md). Where the data comes from and how to a
 | Tab | |
 |---|---|
 | **Overview** | Total distance (outdoor/indoor), count, time, longest; current personal bests; year over year; distance by month; recent sessions |
-| **Activities** | Every session, sortable, filtered by period and type (outdoor, indoor/manual, intervals, top 3); badges for top-3 places |
+| **Activities** | Every session, sortable, filtered by period and type (outdoor, indoor/manual, workouts, top 3); badges for top-3 places |
 | **Session** | Route map, pace / heart rate / elevation charts linked to the map, km splits (the Watch's own), the segments you marked on the Watch, interval reps, this session's place at each distance; pool swims: every length with stroke and SWOLF, in sets; prev/next with ← → |
 | **Personal bests** | Per distance: top 15 (one per session), progression chart, best each year, excluded sessions with Restore |
-| **Intervals** | Detected sessions grouped by kind (e.g. 3 × 1 km), rep paces and recovery, best average |
+| **Workouts** | Interval sessions grouped by rep length (all 400 m reps together, whatever the count), from the pace or from the segments you marked on the Watch; ladders; progressions (pace building steadily, then easing off) |
 | **Heatmap** | Every GPS route of the period; brighter = run more often |
 | **Years** | Totals by year, cumulative distance, km by month, personal bests by year |
 | **Data** | Import, data folder and git status, Sync, export for phone |
