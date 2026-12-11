@@ -547,6 +547,7 @@ function records(selKey) {
 }
 
 // ---------- intervals ----------
+const FOLD_OPEN = new Set(JSON.parse(localStorage.getItem("workoutsOpen") || "[]"));
 function intervals() {
   if (!sportActs().length) return periodBar() + emptySport();
   const acts = periodActs();
@@ -562,20 +563,24 @@ function intervals() {
   }
   const card = (title, rows) => {
     const best = rows.reduce((b, x) => !b || paceOf(x.reps) < paceOf(b.reps) ? x : b, null);
-    return `<div class="card mb"><div class="hd"><h2>${esc(title)}</h2><span class="sub">${rows.length} session${rows.length > 1 ? "s" : ""} · best average ${dur(paceOf(best.reps))} /km (${day(best.a.start)})</span></div>
+    return `<details class="card mb fold" data-fold="${esc(title)}" ${FOLD_OPEN.has(title) ? "open" : ""}><summary class="hd"><h2>${esc(title)}</h2><span class="sub">${rows.length} session${rows.length > 1 ? "s" : ""} · best average ${dur(paceOf(best.reps))} /km (${day(best.a.start)})</span></summary>
       <div class="tw"><table><thead><tr><th>Date</th><th>Session</th><th>Rep paces /km</th><th class="r">Average</th><th class="r">Recovery</th><th class="r">Whole run</th></tr></thead><tbody>
       ${rows.sort((x, y) => y.a.start.localeCompare(x.a.start)).map(({ a, reps }) => `<tr class="link" data-go="#/activity/${encodeURIComponent(a.id)}/reps">
         <td>${day(a.start)}</td><td>${esc(a.iv.label)}${a.iv.from_segs ? ` <span class="mu" title="Reps are the segments you marked on the Watch">· segments</span>` : ""}</td><td class="reps">${reps.map(r => dur(r[2] / ((r[1] - r[0]) / 1000))).join(" · ")}</td>
         <td class="r b">${dur(paceOf(reps))}</td><td class="r">${a.iv.rec_s ? dur(a.iv.rec_s) : "–"}</td><td class="r">${distText(a.dist, a.sport)}</td></tr>`).join("")}
-      </tbody></table></div></div>`;
+      </tbody></table></div></details>`;
   };
   const progs = acts.filter(a => a.prog).sort((x, y) => y.start.localeCompare(x.start));
-  const progCard = progs.length ? `<div class="card mb"><div class="hd"><h2>Progressions</h2><span class="sub">${progs.length} session${progs.length > 1 ? "s" : ""} · pace building steadily, then easing off</span></div>
+  const progCard = progs.length ? `<details class="card mb fold" data-fold="Progressions" ${FOLD_OPEN.has("Progressions") ? "open" : ""}><summary class="hd"><h2>Progressions</h2><span class="sub">${progs.length} session${progs.length > 1 ? "s" : ""} · pace building steadily, then easing off</span></summary>
       <div class="tw"><table><thead><tr><th>Date</th><th class="r">Start</th><th class="r">Peak</th><th class="r">Build-up</th><th class="r">Whole run</th></tr></thead><tbody>
       ${progs.map(a => `<tr class="link" data-go="#/activity/${encodeURIComponent(a.id)}/reps">
         <td>${day(a.start)}</td><td class="r">${dur(a.prog.from_s)}</td><td class="r b">${dur(a.prog.to_s)}</td>
         <td class="r">${km(a.prog.peak_m - a.prog.start_m)} km</td><td class="r">${distText(a.dist, a.sport)}</td></tr>`).join("")}
-      </tbody></table></div></div>` : "";
+      </tbody></table></div></details>` : "";
+  // cards start folded; which ones you opened is remembered
+  AFTER.push(() => document.querySelectorAll("details[data-fold]").forEach(d => d.ontoggle = () => {
+    FOLD_OPEN[d.open ? "add" : "delete"](d.dataset.fold); localStorage.setItem("workoutsOpen", JSON.stringify([...FOLD_OPEN]));
+  }));
   const body = Object.keys(groups).map(Number).sort((x, y) => x - y).map(b => card(BUCKETS[b], groups[b])).join("") + progCard;
   return periodBar() + (body || `<div class="card empty">No interval sessions or progressions detected${PERIOD === "all" ? "" : ` in ${PERIOD}`}.</div>`)
     + `<p class="sub">Found from the pace alone, or from the segments you marked on the Watch when you marked each rep. Intervals: at least three reps clearly faster than the recoveries (steady runs with walk breaks are not counted), grouped by their typical rep: under 400 m, 400–800 m, else the closest of 1 km, 1.6 km, 2 km. Progressions: the pace builds steadily over at least half the run (not just an easy first km), then eases off.</p>`;

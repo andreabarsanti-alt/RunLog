@@ -56,6 +56,11 @@ a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: un
 /* blocks */
 .card { background: var(--s); border: 1px solid var(--ln); border-radius: 12px; padding: 14px 16px; min-width: 0; }
 .card > .hd { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+details.fold > summary { cursor: pointer; list-style: none; margin-bottom: 0; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary h2::before { content: "▸"; display: inline-block; width: 1em; color: var(--mu); transition: transform .15s; }
+details.fold[open] > summary h2::before { transform: rotate(90deg); }
+details.fold[open] > summary { margin-bottom: 10px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 12px; }
 .tile .l { color: var(--mu); font-size: 12px; }
 .tile .v { font-size: 26px; font-weight: 600; line-height: 1.15; margin-top: 3px; }
