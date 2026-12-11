@@ -46,7 +46,7 @@ Requests: `GET /api/state | activities | tracks | activity/<id> | records`;
   fast. Labels snap to standard rep lengths (400 m, 1 km, …). When you marked segments on the Watch, those come
   first: segments split fast/slow (Otsu on their speeds), neighbouring fast ones joined, ≥ 3 reps none first or
   last, ≥ 20 % faster than the recoveries; every rep kept (ladders too). Each rep carries its snapped length, and
-  the Workouts page groups by it ("400 m reps").
+  the Workouts page puts each session in one range by its median rep: under 400 m, 400–800 m, else the closest of 1 km, 1.6 km, 2 km.
 - **Progressions** (runs without intervals): speed per distance bin (~1/40 of the run), best two-line fit (rise
   to an apex, then fall). The rise covers ≥ 50 % and ≥ 3 km, is straight (R² ≥ 0.6, Spearman ≥ 0.75), beats a
   two-level step (easy start then steady), builds through each quarter (last ≥ 13 % faster than first), gains

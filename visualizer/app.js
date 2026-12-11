@@ -551,15 +551,14 @@ function intervals() {
   if (!sportActs().length) return periodBar() + emptySport();
   const acts = periodActs();
   const paceOf = reps => { const t = reps.reduce((s, r) => s + r[2], 0), m = reps.reduce((s, r) => s + r[1] - r[0], 0); return t / (m / 1000); };
-  // one card per rep length ("400 m reps"), whatever the count; a session shows under each length it repeats
-  // (≥ 3 reps, ≥ 2 from 1 km), else (a ladder, a few odd pick-ups) under "Ladders & mixed"
-  const groups = {}, mixed = [];
+  // one card per rep range, each session in exactly one: its typical rep (median length) under 400 m, 400–800 m
+  // (800 excluded), or else the closest of 1 km, 1.6 km, 2 km
+  const BUCKETS = ["Under 400 m reps", "400–800 m reps", "1 km reps", "1.6 km reps", "2 km reps"];
+  const bucket = m => m < 400 ? 0 : m < 800 ? 1 : [1000, 1600, 2000].reduce((b, x, i) => Math.abs(x - m) < Math.abs([1000, 1600, 2000][b - 2] - m) ? i + 2 : b, 2);
+  const groups = {};
   for (const a of acts.filter(a => a.iv)) {
-    const by = {};
-    for (const r of a.iv.reps) (by[r[3] ?? Math.round((r[1] - r[0]) / 50) * 50] ||= []).push(r);
-    const lens = Object.keys(by).filter(m => by[m].length >= (m >= 1000 ? 2 : 3));
-    if (!lens.length) { mixed.push({ a, reps: a.iv.reps }); continue; }
-    for (const m of lens) (groups[m] ||= []).push({ a, reps: by[m] });
+    const lens = a.iv.reps.map(r => r[3] ?? r[1] - r[0]).sort((x, y) => x - y);
+    (groups[bucket(lens[Math.floor((lens.length - 1) / 2)])] ||= []).push({ a, reps: a.iv.reps });
   }
   const card = (title, rows) => {
     const best = rows.reduce((b, x) => !b || paceOf(x.reps) < paceOf(b.reps) ? x : b, null);
@@ -577,12 +576,10 @@ function intervals() {
         <td>${day(a.start)}</td><td class="r">${dur(a.prog.from_s)}</td><td class="r b">${dur(a.prog.to_s)}</td>
         <td class="r">${km(a.prog.peak_m - a.prog.start_m)} km</td><td class="r">${distText(a.dist, a.sport)}</td></tr>`).join("")}
       </tbody></table></div></div>` : "";
-  const body = Object.keys(groups).map(Number).sort((x, y) => x - y).map(m => card(`${fmtRep(m)} reps`, groups[m])).join("")
-    + (mixed.length ? card("Ladders & mixed", mixed) : "") + progCard;
+  const body = Object.keys(groups).map(Number).sort((x, y) => x - y).map(b => card(BUCKETS[b], groups[b])).join("") + progCard;
   return periodBar() + (body || `<div class="card empty">No interval sessions or progressions detected${PERIOD === "all" ? "" : ` in ${PERIOD}`}.</div>`)
-    + `<p class="sub">Found from the pace alone, or from the segments you marked on the Watch when you marked each rep. Intervals: at least three reps clearly faster than the recoveries (steady runs with walk breaks are not counted), grouped by rep length. Progressions: the pace builds steadily over at least half the run (not just an easy first km), then eases off.</p>`;
+    + `<p class="sub">Found from the pace alone, or from the segments you marked on the Watch when you marked each rep. Intervals: at least three reps clearly faster than the recoveries (steady runs with walk breaks are not counted), grouped by their typical rep: under 400 m, 400–800 m, else the closest of 1 km, 1.6 km, 2 km. Progressions: the pace builds steadily over at least half the run (not just an easy first km), then eases off.</p>`;
 }
-const fmtRep = m => m >= 1000 && m % 100 === 0 ? `${m / 1000} km` : `${m} m`;
 
 // ---------- years ----------
 function years() {
